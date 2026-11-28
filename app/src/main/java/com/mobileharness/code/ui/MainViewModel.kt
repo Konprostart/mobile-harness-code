@@ -78,6 +78,7 @@ import com.mobileharness.code.network.ssh.SshSecretStore
 import com.mobileharness.code.network.ssh.SshShellSession
 import com.mobileharness.code.network.ssh.SshStage
 import com.mobileharness.code.network.ssh.sshSecretStore
+import com.mobileharness.code.permission.PermissionController
 import com.mobileharness.code.vps.RemoteAuthorization
 import com.mobileharness.code.vps.RemoteCommandRunner
 import com.mobileharness.code.vps.RemoteExecResult
@@ -1081,6 +1082,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var interruptedSessionsAtStart: List<RuntimeSessionRecord> = emptyList()
 
     init {
+        PermissionController.initialize(application)
         schedulerStore.load(preferences.autoPromptTasksJson)
         autoPromptHistory.load(preferences.autoPromptHistoryJson)
         registerCloudStorageProviders()
