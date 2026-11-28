@@ -825,6 +825,12 @@
     <string name="ssh_empty">No SSH servers yet. Add your server to run remote commands or tunnel services.</string>
     <string name="ssh_add_server">Add SSH server</string>
     <string name="vps_dashboard_open">Πίνακας ελέγχου VPS</string>
+    <string name="vps_plan_approval_title">Έγκριση σχεδίου;</string>
+    <string name="vps_plan_approve">Έγκριση &amp; εκτέλεση</string>
+    <string name="vps_plan_reject">Απόρριψη</string>
+    <string name="vps_plan_running">Εκτέλεση εγκεκριμένου σχεδίου…</string>
+    <string name="vps_plan_rejected">Το σχέδιο απορρίφθηκε. Δεν άλλαξε τίποτα.</string>
+    <string name="vps_plan_destructive_note">Τα καταστροφικά βήματα εμφανίζονται αλλά δεν εκτελούνται αυτόματα — χρειάζονται δική σας ενέργεια.</string>
     <string name="ssh_edit_server">Edit SSH server</string>
     <string name="ssh_delete_server">Delete server</string>
     <string name="ssh_test_connection">Test connection</string>

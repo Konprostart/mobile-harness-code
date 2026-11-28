@@ -553,6 +553,12 @@
     <string name="ssh_empty">No SSH servers yet. Add your server to run remote commands or tunnel services.</string>
     <string name="ssh_add_server">Add SSH server</string>
     <string name="vps_dashboard_open">VPS 仪表板</string>
+    <string name="vps_plan_approval_title">批准计划？</string>
+    <string name="vps_plan_approve">批准并运行</string>
+    <string name="vps_plan_reject">拒绝</string>
+    <string name="vps_plan_running">正在运行已批准的计划…</string>
+    <string name="vps_plan_rejected">已拒绝计划。未做任何更改。</string>
+    <string name="vps_plan_destructive_note">破坏性步骤会显示但不会自动运行——需要您手动操作。</string>
     <string name="ssh_edit_server">Edit SSH server</string>
     <string name="ssh_delete_server">Delete server</string>
     <string name="ssh_test_connection">Test connection</string>

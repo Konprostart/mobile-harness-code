@@ -559,6 +559,12 @@
     <string name="ssh_empty">No SSH servers yet. Add your server to run remote commands or tunnel services.</string>
     <string name="ssh_add_server">Add SSH server</string>
     <string name="vps_dashboard_open">لوحة تحكم VPS</string>
+    <string name="vps_plan_approval_title">الموافقة على الخطة؟</string>
+    <string name="vps_plan_approve">موافقة وتنفيذ</string>
+    <string name="vps_plan_reject">رفض</string>
+    <string name="vps_plan_running">جارٍ تنفيذ الخطة المعتمدة…</string>
+    <string name="vps_plan_rejected">تم رفض الخطة. لم يتم تغيير أي شيء.</string>
+    <string name="vps_plan_destructive_note">تُعرض الخطوات الخطرة ولكنها لن تُنفَّذ تلقائيًا — تتطلب إجراءً يدويًا.</string>
     <string name="ssh_edit_server">Edit SSH server</string>
     <string name="ssh_delete_server">Delete server</string>
     <string name="ssh_test_connection">Test connection</string>

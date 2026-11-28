@@ -553,6 +553,12 @@
     <string name="ssh_empty">No SSH servers yet. Add your server to run remote commands or tunnel services.</string>
     <string name="ssh_add_server">Add SSH server</string>
     <string name="vps_dashboard_open">Panel de VPS</string>
+    <string name="vps_plan_approval_title">¿Aprobar plan?</string>
+    <string name="vps_plan_approve">Aprobar y ejecutar</string>
+    <string name="vps_plan_reject">Rechazar</string>
+    <string name="vps_plan_running">Ejecutando plan aprobado…</string>
+    <string name="vps_plan_rejected">Plan rechazado. No se cambió nada.</string>
+    <string name="vps_plan_destructive_note">Los pasos destructivos se muestran pero no se ejecutan automáticamente: requieren tu acción manual.</string>
     <string name="ssh_edit_server">Edit SSH server</string>
     <string name="ssh_delete_server">Delete server</string>
     <string name="ssh_test_connection">Test connection</string>

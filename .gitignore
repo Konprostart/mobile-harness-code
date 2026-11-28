@@ -69,3 +69,6 @@ dist/update-test/
 # and the release update manifest copy). These are produced by the release flow
 # and uploaded to GitHub Releases; they must never be committed to the repo.
 dist/sign/
+
+# Session attachments (screenshots etc.) — not part of the app.
+attachments/

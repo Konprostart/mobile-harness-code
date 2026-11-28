@@ -66,6 +66,7 @@ object RemoteToolCatalog {
     const val SSH_INVENTORY = "ssh_inventory"
     const val SSH_LOGS = "ssh_logs"
     const val SSH_BACKUP = "ssh_backup"
+    const val SSH_RESTORE = "ssh_restore"
 
     private val TOOLS = listOf(
         RemoteTool(
@@ -121,6 +122,13 @@ object RemoteToolCatalog {
             "Create a timestamped tarball backup of a path into /root/mhc-backups. Mutating.",
             """{"type":"object","properties":{"path":{"type":"string","description":"absolute path to back up"}},"required":["path"]}""",
             mutating = true,
+        ),
+        RemoteTool(
+            SSH_RESTORE,
+            "Restore a tarball backup created by ssh_backup into a target directory. Destructive — always requires explicit approval.",
+            """{"type":"object","properties":{"archive":{"type":"string","description":"absolute path to the .tar.gz"},"target":{"type":"string","description":"absolute target directory"}},"required":["archive","target"]}""",
+            mutating = true,
+            destructive = true,
         ),
     )
 
@@ -233,6 +241,11 @@ object RemoteTools {
             RemoteToolCatalog.SSH_BACKUP -> {
                 val path = safePath(arguments.optString("path")) ?: return null
                 "mkdir -p /root/mhc-backups && tar -czf /root/mhc-backups/backup-`date +%Y%m%d-%H%M%S`.tar.gz -C `dirname $path` `basename $path` 2>&1"
+            }
+            RemoteToolCatalog.SSH_RESTORE -> {
+                val archive = safePath(arguments.optString("archive")) ?: return null
+                val target = safePath(arguments.optString("target")) ?: return null
+                "mkdir -p -- $target && tar -xzf $archive -C $target 2>&1"
             }
             else -> null
         }

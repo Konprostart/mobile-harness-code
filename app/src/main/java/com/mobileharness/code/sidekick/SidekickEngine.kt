@@ -43,14 +43,22 @@ import com.mobileharness.code.token.TokenUsageEntry
 import com.mobileharness.code.token.TokenUsageEstimator
 import com.mobileharness.code.token.TokenUsageStore
 import com.mobileharness.code.ui.AppStrings
+import com.mobileharness.code.vps.RemoteHostResult
+import com.mobileharness.code.vps.RemotePlan
+import com.mobileharness.code.vps.RemoteToolHost
 import com.mobileharness.code.voice.LiveExchange
 import com.mobileharness.code.voice.LiveMode
 import com.mobileharness.code.voice.LiveModeAccess
 import org.json.JSONObject
 import java.io.File
 
-/** Answer from the assistant: final text plus an optional chain-of-thought excerpt. */
-data class SidekickResult(val text: String, val reasoning: String? = null)
+/** Answer from the assistant: final text plus an optional chain-of-thought excerpt and pending plan. */
+data class SidekickResult(
+    val text: String,
+    val reasoning: String? = null,
+    /** Set when the assistant submitted a remote plan that now needs the user's approval. */
+    val pendingRemotePlan: RemotePlan? = null,
+)
 
 /**
  * Backend for the in-app "Sidekick" assistant. It answers questions, helps optimize prompts and
@@ -61,7 +69,11 @@ data class SidekickResult(val text: String, val reasoning: String? = null)
  * provider kind, and it falls back to a short guidance message when the configured provider is
  * OAuth-only (Claude subscription) or has no API key.
  */
-class SidekickEngine(context: Context) {
+class SidekickEngine(
+    context: Context,
+    /** When present, the assistant can inspect and (via approved plans) administer remote VPS servers. */
+    private val remoteHost: RemoteToolHost? = null,
+) {
     private val appContext = context.applicationContext
     private val preferences = AppPreferences(appContext)
     private val vault = ApiKeyVault(appContext)
@@ -87,15 +99,17 @@ class SidekickEngine(context: Context) {
         val userMessage = SidekickInput.buildUserMessage(question, files)
         val basePrompt = withSkillsInstruction(withLanguageInstruction(augmentedSystemPrompt(question), question))
         val mcpServers = preferences.loadMcpServers().filter { it.enabled }
-        val tools = enabledTools(mcpServers) + builtinTools()
+        val vpsTools = remoteAgentTools()
+        val tools = enabledTools(mcpServers) + builtinTools() + vpsTools
+        val systemPrompt = if (vpsTools.isEmpty()) basePrompt else withVpsInstruction(basePrompt)
         return if (tools.isEmpty()) {
             complete(
-                systemPrompt = basePrompt,
+                systemPrompt = systemPrompt,
                 userMessage = userMessage,
                 images = images,
             )
         } else {
-            askWithTools(basePrompt, userMessage, images, tools, mcpServers)
+            askWithTools(systemPrompt, userMessage, images, tools, mcpServers)
         }
     }
 
@@ -206,6 +220,25 @@ class SidekickEngine(context: Context) {
     private fun builtinTools(): List<McpTool> =
         if (preferences.workspaceToolsEnabled) BuiltinTools.catalog() else emptyList()
 
+    /** Remote VPS tools, exposed only when a host is present and at least one server is configured. */
+    private fun remoteAgentTools(): List<McpTool> {
+        val host = remoteHost ?: return emptyList()
+        if (host.servers().isEmpty()) return emptyList()
+        return host.agentTools().map { McpTool(it.name, it.description, it.inputSchema) }
+    }
+
+    /** Appends the VPS-admin instruction (server registry + plan-first rule) when servers exist. */
+    private fun withVpsInstruction(prompt: String): String {
+        val host = remoteHost ?: return prompt
+        val servers = host.servers()
+        if (servers.isEmpty()) return prompt
+        val serverLines = servers.joinToString("\n") { "- ${it.name} (id: ${it.profileId}, ${it.host})" }
+        return "$prompt\n\nYou can administer the user's Linux VPS servers. Available servers:\n" +
+            "$serverLines\nUse the read-only tools (ssh_inventory, ssh_read, ssh_logs) to inspect a server " +
+            "before acting. To make any change, submit a plan with vps_submit_plan; the user approves it " +
+            "before anything runs. Never invent server facts — inspect first."
+    }
+
     /** Sandbox root for the built-in workspace tools: the app-private workspaces directory. */
     private fun workspaceRoot(): File = File(appContext.filesDir, "workspaces")
 
@@ -219,8 +252,10 @@ class SidekickEngine(context: Context) {
 
     /**
      * Bounded tool loop for the Sidekick assistant. The model may emit a fenced ```tool request;
-     * a read-only tool is executed once and its result is fed back for a final answer. Mutating
-     * tools are held for confirmation (fail-closed) and never auto-run.
+     * results are fed back so it can run several read-only inspections before answering. Remote VPS
+     * tools may loop over multiple read-only probes and end by submitting a plan (returned as
+     * [SidekickResult.pendingRemotePlan]) or by writing a final answer. Built-in workspace tools and
+     * MCP tools keep their single-shot behavior; mutating tools are held for confirmation (fail-closed).
      */
     private suspend fun askWithTools(
         baseSystemPrompt: String,
@@ -231,9 +266,12 @@ class SidekickEngine(context: Context) {
     ): SidekickResult {
         val ecoEnabled = preferences.ecoModeEnabled
         val systemPrompt = toolAwareSystemPrompt(baseSystemPrompt, tools)
+        val hasVps = remoteHost?.servers()?.isNotEmpty() == true
+        val maxRounds = if (hasVps) REMOTE_MAX_TOOL_ROUNDS else McpPolicy.MAX_TOOL_ROUNDS
 
-        repeat(McpPolicy.MAX_TOOL_ROUNDS) {
-            val result = complete(systemPrompt, userMessage, images)
+        var conversation = userMessage
+        repeat(maxRounds) {
+            val result = complete(systemPrompt, conversation, images)
             val request = McpToolCallParser.parse(result.text) ?: return result
             val tool = tools.firstOrNull { it.name == request.toolName }
             if (tool == null) {
@@ -241,8 +279,25 @@ class SidekickEngine(context: Context) {
                     tools.joinToString(", ") { it.name } + "."
                 return complete(systemPrompt, unknown)
             }
+
+            // Remote VPS tools: read-only tools loop, a submitted plan stops the turn for approval.
+            if (remoteHost != null && remoteHost.agentTools().any { it.name == request.toolName }) {
+                when (val outcome = remoteHost.run(request.toolName, request.arguments)) {
+                    is RemoteHostResult.PlanPending -> {
+                        return SidekickResult(
+                            text = outcome.summary,
+                            pendingRemotePlan = outcome.plan,
+                        )
+                    }
+                    is RemoteHostResult.ToolOutput -> {
+                        conversation = appendToolResult(conversation, request.toolName, outcome.text)
+                        return@repeat
+                    }
+                }
+            }
+
             if (BuiltinTools.isBuiltin(tool.name)) {
-                return runBuiltinTool(systemPrompt, userMessage, images, tool, request.arguments, ecoEnabled)
+                return runBuiltinTool(systemPrompt, conversation, images, tool, request.arguments, ecoEnabled)
             }
             val server = serverForTool(servers, tool)
                 ?: return SidekickResult("Tool \"${tool.name}\" is not available from any enabled MCP server.")
@@ -269,7 +324,7 @@ class SidekickEngine(context: Context) {
                         append("Tool result for ").append(tool.name).append(":\n")
                         append(callResult.text.ifBlank { "(empty result)" })
                         append("\n\nAnswer the user's request using the tool result above.\nOriginal request:\n")
-                        append(userMessage)
+                        append(conversation)
                     }
                     return complete(systemPrompt, followUp, images)
                 }
@@ -280,6 +335,14 @@ class SidekickEngine(context: Context) {
             }
         }
         return SidekickResult(AppStrings.get(appContext, R.string.sidekick_mcp_tool_limit))
+    }
+
+    /** Appends a tool result to the running conversation so the model can continue from it. */
+    private fun appendToolResult(conversation: String, toolName: String, resultText: String): String = buildString {
+        append(conversation)
+        append("\n\nTool result for ").append(toolName).append(":\n")
+        append(resultText.ifBlank { "(empty result)" })
+        append("\n\nContinue. If you need more information, call another tool; otherwise write your final answer to the user's original request.")
     }
 
     /**
@@ -505,6 +568,9 @@ class SidekickEngine(context: Context) {
     }
 
     private companion object {
+        /** More generous round budget when VPS tools are in play (inspect → analyze → plan). */
+        const val REMOTE_MAX_TOOL_ROUNDS = 6
+
         val SYSTEM_PROMPT = """
             You are the Mobile Harness Code assistant, a concise helper for an Android app that
             builds Android apps directly on the phone, runs coding agents (Claude Code, DeepSeek

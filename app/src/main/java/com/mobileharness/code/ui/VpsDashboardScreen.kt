@@ -1,5 +1,6 @@
 package com.mobileharness.code.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,6 +16,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -29,6 +32,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -126,13 +133,17 @@ private fun VpsServerCard(entry: ServerEntry, busy: Boolean, onDiscover: (String
     val profile = entry.profile
     val record = entry.record
     val inv = record?.inventory?.system
+    var expanded by remember { mutableStateOf(false) }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded },
+            ) {
                 Icon(Icons.Default.Cloud, null, Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
@@ -145,6 +156,13 @@ private fun VpsServerCard(entry: ServerEntry, busy: Boolean, onDiscover: (String
                     fontWeight = FontWeight.Medium,
                     color = statusColor(record?.status),
                 )
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                    null,
+                    Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
 
             val details = buildList {
@@ -156,6 +174,10 @@ private fun VpsServerCard(entry: ServerEntry, busy: Boolean, onDiscover: (String
             }
             if (details.isNotEmpty()) {
                 Text(details.joinToString(" · "), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+
+            if (expanded) {
+                VpsDetailSection(record)
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -174,6 +196,52 @@ private fun VpsServerCard(entry: ServerEntry, busy: Boolean, onDiscover: (String
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun VpsDetailSection(record: VpsRecord?) {
+    val inventory = record?.inventory
+    if (inventory == null) {
+        Text(
+            "No inventory yet — tap Discover to inspect this server.",
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        return
+    }
+    val sys = inventory.system
+    val docker = inventory.docker
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        DetailLine("OS", listOf(sys.osName, sys.osVersion, "kernel ${sys.kernel}", sys.arch).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "—" })
+        DetailLine("CPU", "${sys.cpuModel.ifBlank { "—" }} (${sys.cpuCores} cores, load ${sys.loadAvg.ifBlank { "?" }})")
+        DetailLine("RAM", "${mb(sys.totalRamMb)} total · ${mb(sys.freeRamMb)} free")
+        DetailLine("Disk", "${mb(sys.totalDiskMb)} total · ${mb(sys.freeDiskMb)} free")
+        DetailLine("Packages", "${inventory.packageCount} (${sys.packageManager.ifBlank { "unknown pkg manager" }})")
+        DetailLine("Docker", if (docker.installed) {
+            "engine ${docker.engineVersion.ifBlank { "?" }} · compose ${docker.composeVersion.ifBlank { "?" }} · " +
+                "${docker.runningCount}/${docker.containerCount} containers · ${docker.imageCount} images · ${docker.volumeCount} volumes · ${docker.networkCount} networks"
+        } else "not installed")
+        if (inventory.services.isNotEmpty()) {
+            DetailLine("Services", inventory.services.take(12).joinToString(", "))
+        }
+        if (inventory.listeningPorts.isNotEmpty()) {
+            DetailLine("Listening", inventory.listeningPorts.take(12).joinToString(", "))
+        }
+        if (inventory.securityFindings.isNotEmpty()) {
+            DetailLine("Security", inventory.securityFindings.take(8).joinToString(", "))
+        }
+        if (record.lastCheckedMillis > 0) {
+            DetailLine("Last check", java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(record.lastCheckedMillis)))
+        }
+    }
+}
+
+@Composable
+private fun DetailLine(label: String, value: String) {
+    Row(Modifier.fillMaxWidth()) {
+        Text(label, fontSize = 11.sp, fontWeight = FontWeight.Medium, modifier = Modifier.width(88.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface)
     }
 }
 

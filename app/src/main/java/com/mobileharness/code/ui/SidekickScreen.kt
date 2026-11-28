@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -80,6 +81,10 @@ import com.mobileharness.code.sidekick.SidekickImage
 import com.mobileharness.code.sidekick.SidekickInput
 import com.mobileharness.code.sidekick.SidekickResult
 import com.mobileharness.code.sidekick.SpeechLanguage
+import com.mobileharness.code.sidekick.VpsRemoteToolHost
+import com.mobileharness.code.vps.RemotePlan
+import com.mobileharness.code.vps.RemotePlanStatus
+import com.mobileharness.code.vps.RemoteStepStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -109,7 +114,8 @@ private sealed interface PendingAttachment {
 fun SidekickScreen(onClose: () -> Unit) {
     val context = LocalContext.current
     val resolver = remember { context.contentResolver }
-    val engine = remember { SidekickEngine(context) }
+    val host = remember { VpsRemoteToolHost.create(context) }
+    val engine = remember { SidekickEngine(context, host) }
     val preferences = remember { AppPreferences(context) }
     val scope = rememberCoroutineScope()
     val messages = remember { mutableStateListOf<SidekickMessage>() }
@@ -118,6 +124,8 @@ fun SidekickScreen(onClose: () -> Unit) {
     var loading by remember { mutableStateOf(false) }
     var mode by remember { mutableStateOf(SidekickMode.ASK) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var pendingPlan by remember { mutableStateOf<RemotePlan?>(null) }
+    var planRunning by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     // Voice input. The language choice is persisted so an explicit pick (e.g. Serbian) survives
@@ -237,8 +245,26 @@ fun SidekickScreen(onClose: () -> Unit) {
                 SidekickMode.RESEARCH -> engine.research(question)
             }
             messages.add(SidekickMessage(fromUser = false, text = answer.text, reasoning = answer.reasoning))
+            if (answer.pendingRemotePlan != null) pendingPlan = answer.pendingRemotePlan
             loading = false
         }
+    }
+
+    fun approvePlan() {
+        val plan = pendingPlan ?: return
+        pendingPlan = null
+        planRunning = true
+        messages.add(SidekickMessage(fromUser = false, text = context.getString(R.string.vps_plan_running)))
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { host.executeApproved(plan) }
+            planRunning = false
+            messages.add(SidekickMessage(fromUser = false, text = summarizePlan(result)))
+        }
+    }
+
+    fun rejectPlan() {
+        pendingPlan = null
+        messages.add(SidekickMessage(fromUser = false, text = context.getString(R.string.vps_plan_rejected)))
     }
 
     fun switchMode(next: SidekickMode) {
@@ -359,6 +385,15 @@ fun SidekickScreen(onClose: () -> Unit) {
 
             if (attachments.isNotEmpty()) {
                 AttachmentChipsRow(attachments, onRemove = { attachments.remove(it) })
+            }
+
+            pendingPlan?.let { plan ->
+                RemotePlanApprovalCard(
+                    plan = plan,
+                    running = planRunning,
+                    onApprove = ::approvePlan,
+                    onReject = ::rejectPlan,
+                )
             }
 
             Surface(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)) {
@@ -597,5 +632,74 @@ private fun RowScope.SidekickModeButton(
             fontWeight = if (selected == value) androidx.compose.ui.text.font.FontWeight.SemiBold
             else androidx.compose.ui.text.font.FontWeight.Normal,
         )
+    }
+}
+
+@Composable
+private fun RemotePlanApprovalCard(
+    plan: RemotePlan,
+    running: Boolean,
+    onApprove: () -> Unit,
+    onReject: () -> Unit,
+) {
+    val destructiveSteps = plan.steps.filter { it.destructive }
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                stringResource(R.string.vps_plan_approval_title),
+                fontSize = 14.sp,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+            )
+            Text(plan.goal, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            plan.steps.forEachIndexed { index, step ->
+                val flag = if (step.destructive) " ⚠️" else ""
+                Text(
+                    "${index + 1}. ${step.title}$flag",
+                    fontSize = 12.sp,
+                    color = if (step.destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            if (destructiveSteps.isNotEmpty()) {
+                Text(
+                    stringResource(R.string.vps_plan_destructive_note),
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onApprove, enabled = !running) {
+                    if (running) {
+                        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                    } else {
+                        Text(stringResource(R.string.vps_plan_approve), fontSize = 13.sp)
+                    }
+                }
+                OutlinedButton(onClick = onReject, enabled = !running) {
+                    Text(stringResource(R.string.vps_plan_reject), fontSize = 13.sp)
+                }
+            }
+        }
+    }
+}
+
+private fun summarizePlan(plan: RemotePlan): String {
+    val ok = plan.steps.count { it.status == RemoteStepStatus.SUCCEEDED }
+    val head = when (plan.status) {
+        RemotePlanStatus.SUCCEEDED -> "Plan finished successfully"
+        RemotePlanStatus.FAILED -> "Plan failed"
+        RemotePlanStatus.CANCELLED -> "Plan cancelled"
+        else -> "Plan ${plan.status.name.lowercase()}"
+    }
+    return buildString {
+        append(head).append(" — ").append(ok).append('/').append(plan.steps.size).append(" steps succeeded.")
+        plan.steps.forEachIndexed { index, step ->
+            append('\n').append(index + 1).append(". ").append(step.title)
+                .append(": ").append(step.status.name.lowercase())
+            if (step.error.isNotBlank()) append(" — ").append(step.error)
+        }
     }
 }
