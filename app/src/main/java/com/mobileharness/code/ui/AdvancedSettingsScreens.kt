@@ -1559,6 +1559,7 @@ fun SshSettings(
     onRunCommand: (String, String) -> Unit,
     onDismissCommandResult: () -> Unit,
     onOpenTerminal: (String) -> Unit,
+    onOpenVpsDashboard: () -> Unit = {},
 ) {
     var editingProfileId by rememberSaveable { mutableStateOf<String?>(null) }
     val editingProfile = profiles.firstOrNull { it.id == editingProfileId }
@@ -1595,6 +1596,15 @@ fun SshSettings(
             Icon(Icons.Default.Add, null, Modifier.size(17.dp))
             Spacer(Modifier.width(7.dp))
             Text(stringResource(R.string.ssh_add_server))
+        }
+
+        OutlinedButton(
+            onClick = onOpenVpsDashboard,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Icon(Icons.Default.Build, null, Modifier.size(17.dp))
+            Spacer(Modifier.width(7.dp))
+            Text(stringResource(R.string.vps_dashboard_open))
         }
 
         Text(

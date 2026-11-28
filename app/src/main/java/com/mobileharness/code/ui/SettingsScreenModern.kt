@@ -249,6 +249,7 @@ fun SettingsScreen(
     onDismissSshCommandResult: () -> Unit = {},
     onClearDevToolsSshLog: () -> Unit = {},
     onOpenSshTerminal: (String) -> Unit = {},
+    onOpenVpsDashboard: () -> Unit = {},
     onTogglePrivilegeRoute: (PrivilegeRoute, Boolean) -> Unit = { _, _ -> },
     onRequestShizukuPermission: () -> Unit = {},
     onRunPrivilegeTest: () -> Unit = {},
@@ -1075,6 +1076,7 @@ fun SettingsScreen(
                         onRunCommand = onRunSshCommand,
                         onDismissCommandResult = onDismissSshCommandResult,
                         onOpenTerminal = onOpenSshTerminal,
+                        onOpenVpsDashboard = onOpenVpsDashboard,
                     )
                 }
             }

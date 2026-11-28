@@ -552,6 +552,7 @@
     <string name="ssh_subtitle">Connect to your own server and tunnel services</string>
     <string name="ssh_empty">No SSH servers yet. Add your server to run remote commands or tunnel services.</string>
     <string name="ssh_add_server">Add SSH server</string>
+    <string name="vps_dashboard_open">VPS 仪表板</string>
     <string name="ssh_edit_server">Edit SSH server</string>
     <string name="ssh_delete_server">Delete server</string>
     <string name="ssh_test_connection">Test connection</string>

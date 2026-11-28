@@ -78,6 +78,22 @@ import com.mobileharness.code.network.ssh.SshSecretStore
 import com.mobileharness.code.network.ssh.SshShellSession
 import com.mobileharness.code.network.ssh.SshStage
 import com.mobileharness.code.network.ssh.sshSecretStore
+import com.mobileharness.code.vps.RemoteAuthorization
+import com.mobileharness.code.vps.RemoteCommandRunner
+import com.mobileharness.code.vps.RemoteExecResult
+import com.mobileharness.code.vps.RemotePlan
+import com.mobileharness.code.vps.RemotePlanExecutor
+import com.mobileharness.code.vps.RemotePlanStep
+import com.mobileharness.code.vps.RemotePlanStore
+import com.mobileharness.code.vps.RemotePermission
+import com.mobileharness.code.vps.RemoteTools
+import com.mobileharness.code.vps.RemoteToolResult
+import com.mobileharness.code.vps.ServerRunnerScript
+import com.mobileharness.code.vps.VpsConnectionStatus
+import com.mobileharness.code.vps.VpsInventory
+import com.mobileharness.code.vps.VpsInventoryCommands
+import com.mobileharness.code.vps.VpsRecord
+import com.mobileharness.code.vps.VpsStore
 import com.mobileharness.code.sidekick.RagDocument
 import com.mobileharness.code.sidekick.SidekickEngine
 import com.mobileharness.code.automation.AutoPromptHistoryStore
@@ -929,6 +945,9 @@ data class AppUiState(
     val sshRunningTunnelIds: Set<String> = emptySet(),
     val sshPendingTofu: SshTofuPrompt? = null,
     val sshCommandResult: SshCommandResult? = null,
+    val vpsRecords: List<VpsRecord> = emptyList(),
+    val vpsLastResult: String? = null,
+    val vpsBusy: Boolean = false,
     val inviteCode: String = "",
     val redeemedInviteCode: String = "",
     val inviteShareCount: Int = 0,
@@ -1003,6 +1022,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val accountManager = AccountManager(application)
     private val sshSecrets = sshSecretStore(application)
     private val sshController = SshController(sshSecrets) { preferences.ecoModeEnabled }
+    private val vpsStore = VpsStore(application.filesDir)
+    private val vpsPlanStore = RemotePlanStore(application.filesDir)
+    private val remoteRunner = RemoteCommandRunner { profileId, command ->
+        val profile = _state.value.sshProfiles.firstOrNull { it.id == profileId }
+            ?: return@RemoteCommandRunner RemoteExecResult.Failure("Unknown server.")
+        when (val result = sshController.runCommand(profile, command)) {
+            is SshExecResult.Success -> RemoteExecResult.Success(result.stdout, result.stderr, result.exitStatus)
+            is SshExecResult.Failure -> RemoteExecResult.Failure(result.message)
+        }
+    }
     private val resumePolicy = SessionResumePolicy()
     private val claudeRuntime = ClaudeRuntimeBridge(application) { profile -> vault.get(profile.keyId) }
     private val dshRuntime = DshRuntimeBridge(application) { profile -> vault.get(profile.keyId) }
@@ -1247,6 +1276,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             installedPlugins = preferences.loadInstalledPlugins(),
             voiceSettings = preferences.voiceSettings,
             sshProfiles = preferences.loadSshProfiles(),
+            vpsRecords = vpsStore.all(),
             inviteCode = preferences.inviteCode.ifBlank {
                 InviteCode.generate().also { preferences.inviteCode = it }
             },
@@ -2693,6 +2723,108 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearSshCommandResult() {
         _state.update { it.copy(sshCommandResult = null) }
     }
+
+    // --- Multi-VPS Administrator --------------------------------------------------------------
+
+    /** Re-reads the VPS administrative store into UI state (statuses, inventories). */
+    fun refreshVpsRecords() {
+        _state.update { it.copy(vpsRecords = vpsStore.all()) }
+    }
+
+    /** Removes a server's administrative record (its SSH profile/secrets are removed separately). */
+    fun removeVpsRecord(profileId: String) {
+        vpsStore.remove(profileId)
+        refreshVpsRecords()
+    }
+
+    /**
+     * Runs the full discovery script on one server and stores the parsed [VpsInventory]. Failures
+     * are recorded as [VpsConnectionStatus.OFFLINE] with the reason, never thrown.
+     */
+    fun runVpsInventory(profileId: String) {
+        val profile = _state.value.sshProfiles.firstOrNull { it.id == profileId } ?: return
+        _state.update { it.copy(vpsBusy = true, vpsLastResult = null) }
+        viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                sshController.runCommand(profile, VpsInventoryCommands.buildInventoryCommand())
+            }
+            when (outcome) {
+                is SshExecResult.Success -> {
+                    val inventory = VpsInventoryCommands.parseInventory(outcome.stdout + "\n" + outcome.stderr)
+                    vpsStore.saveInventory(profile.id, profile.name, profile.host, inventory)
+                    _state.update {
+                        it.copy(
+                            vpsBusy = false,
+                            vpsRecords = vpsStore.all(),
+                            vpsLastResult = summaryOf(inventory),
+                        )
+                    }
+                }
+                is SshExecResult.Failure -> {
+                    vpsStore.markStatus(profile.id, profile.name, profile.host, VpsConnectionStatus.OFFLINE, outcome.message)
+                    _state.update {
+                        it.copy(
+                            vpsBusy = false,
+                            vpsRecords = vpsStore.all(),
+                            vpsLastResult = outcome.message,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Executes one remote tool on one server through the permission gate. The raw result text is
+     * surfaced to the user; secrets are never included because the gate runs before the command.
+     */
+    fun executeRemoteTool(profileId: String, toolName: String, arguments: JSONObject) {
+        _state.update { it.copy(vpsBusy = true, vpsLastResult = null) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                RemoteTools.execute(profileId, toolName, arguments, remoteRunner, RemotePermission.authorize())
+            }
+            val text = when (result) {
+                is RemoteToolResult.Success -> result.text
+                is RemoteToolResult.Denied -> "Denied: ${result.reason}"
+                is RemoteToolResult.Failure -> "Failed: ${result.message}"
+            }
+            _state.update { it.copy(vpsBusy = false, vpsLastResult = text) }
+        }
+    }
+
+    /** Executes an approved [RemotePlan] step-by-step, checkpointing after every step. */
+    fun executeRemotePlan(plan: RemotePlan) {
+        _state.update { it.copy(vpsBusy = true, vpsLastResult = null) }
+        viewModelScope.launch {
+            val executor = RemotePlanExecutor(remoteRunner, RemotePermission.authorize())
+            val result = withContext(Dispatchers.IO) {
+                executor.execute(plan) { checkpoint -> vpsPlanStore.save(checkpoint) }
+            }
+            vpsPlanStore.save(result)
+            _state.update { it.copy(vpsBusy = false, vpsLastResult = planSummary(result)) }
+        }
+    }
+
+    private fun summaryOf(inventory: VpsInventory): String {
+        val sys = inventory.system
+        return buildString {
+            append("${sys.hostname.ifBlank { "unknown" }} — ")
+            append("${sys.osName.ifBlank { "unknown OS" }} ${sys.osVersion}".trim())
+            append(" · ${sys.cpuCores} cores · ${mb(sys.totalRamMb)} RAM · ${mb(sys.freeDiskMb)} free")
+            if (inventory.docker.installed) append(" · Docker ${inventory.docker.engineVersion}".trim())
+        }
+    }
+
+    private fun planSummary(plan: RemotePlan): String = buildString {
+        append(plan.status.name)
+        val ok = plan.steps.count { it.status.name == "SUCCEEDED" }
+        append(" · $ok/${plan.steps.size} steps")
+        val failed = plan.steps.firstOrNull { it.status.name == "FAILED" || it.status.name == "DENIED" }
+        if (failed != null) append(" · ${failed.title}: ${failed.error.ifBlank { "blocked" }}")
+    }
+
+    private fun mb(value: Long): String = if (value <= 0) "? MB" else "${value} MB"
 
     fun clearDevToolsSshLog() {
         SshLog.clear()

@@ -58,6 +58,9 @@ enum class PermissionSubject {
 
     /** A privileged Android operation (wireless ADB / Shizuku / root). */
     ANDROID,
+
+    /** A remote VPS server, addressed by its stable profile id. */
+    REMOTE,
 }
 
 /** Why a request was denied. Stable, machine-readable, and safe to surface to the user. */

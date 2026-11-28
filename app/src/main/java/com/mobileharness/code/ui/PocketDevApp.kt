@@ -2533,6 +2533,7 @@ private fun RootScreenHost(
     var showVoiceSettings by rememberSaveable { mutableStateOf(false) }
     var showDeviceControl by rememberSaveable { mutableStateOf(false) }
     var showMultiAgentDashboard by rememberSaveable { mutableStateOf(false) }
+    var showVpsDashboard by rememberSaveable { mutableStateOf(false) }
 
     if (state.showWhatsNew) {
         WhatsNewDialog(
@@ -2784,6 +2785,7 @@ private fun RootScreenHost(
                     onDismissSshCommandResult = viewModel::clearSshCommandResult,
                     onClearDevToolsSshLog = viewModel::clearDevToolsSshLog,
                     onOpenSshTerminal = { sshTerminalProfileId = it },
+                    onOpenVpsDashboard = { showVpsDashboard = true },
                     onTogglePrivilegeRoute = viewModel::togglePrivilegeRoute,
                     onRequestShizukuPermission = viewModel::requestShizukuPermission,
                     onRunPrivilegeTest = viewModel::runPrivilegeTest,
@@ -2801,6 +2803,13 @@ private fun RootScreenHost(
             profile = sshTerminalProfile,
             viewModel = viewModel,
             onClose = { sshTerminalProfileId = null },
+        )
+    }
+    if (showVpsDashboard) {
+        VpsDashboardScreen(
+            state = state,
+            onClose = { showVpsDashboard = false },
+            onDiscover = viewModel::runVpsInventory,
         )
     }
     if (showAutoPromptScreen) {
