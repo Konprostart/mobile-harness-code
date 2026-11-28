@@ -1,12 +1,12 @@
 {
-  "versionCode": 58,
-  "versionName": "1.24.0",
-  "notes": "Mobile Harness Code v1.24.0 — Multi-VPS AI Administrator. Adds a VPS Dashboard (Settings → SSH → VPS Dashboard) and a new pure-JVM vps layer: per-server status + inventory journal, a discovery script that reports OS/hardware/software/Docker/services/ports/security, a controlled RemoteTools catalog (ssh_exec/read/write/systemd/package/docker/inventory/logs/backup) gated by the existing PermissionController via a new PermissionSubject.REMOTE, idempotent checkpointed multi-server plan execution (destructive steps always re-ask), and a dependency-free POSIX server-side runner for long network-resilient tasks. Secrets stay in the Keystore-backed SshSecretStore. No new Gradle dependencies. Signed (V2) with the unchanged production certificate.",
+  "versionCode": 59,
+  "versionName": "1.25.0",
+  "notes": "Mobile Harness Code v1.25.0 — End-to-end Multi-VPS AI Administrator. The Sidekick assistant can now administer your Linux VPS servers through conversation: read-only discovery tools (ssh_inventory/read/logs) run immediately, and every mutation flows through vps_submit_plan so you see and approve a concrete plan before anything runs. Approved plans install temporary ALLOW_SESSION grants for exactly the target servers (destructive steps stay hard-blocked by the central permission policy), then clean them up. The VPS Dashboard now shows an expandable per-server detail view, and a controlled ssh_restore tool was added. Secrets remain in the Keystore-backed SshSecretStore; TOFU fingerprint verification and the PermissionController/DestructiveOpClassifier fail-closed guarantees are unchanged. Signed (V2) with the unchanged production certificate.",
   "artifacts": {
     "online": {
-      "url": "https://github.com/Konprostart/mobile-harness-code/releases/download/v1.24.0/mobile-harness-online.apk",
-      "sha256": "14c886c503ea2f8af04a159e3ab612252c0e64c8c35766b0b088058be0275f88",
-      "sizeBytes": 111239513
+      "url": "https://github.com/Konprostart/mobile-harness-code/releases/download/v1.25.0/mobile-harness-online.apk",
+      "sha256": "613f8bb956e550c57c3058c63ac65b368b992ea64d2160c41277bc46da1aae8e",
+      "sizeBytes": 111300953
     }
   }
 }
