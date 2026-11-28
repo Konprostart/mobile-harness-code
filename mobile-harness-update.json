@@ -1,12 +1,12 @@
 {
-  "versionCode": 57,
-  "versionName": "1.23.0",
-  "notes": "Mobile Harness Code v1.23.0 — Deno runtime, a new optional developer stack. Adds Deno (MIT, v2.9.8 ARM64) installed on demand from the official release with SHA-256 verification, with independent Install / Enable / Disable / Remove controls (the /usr/local/bin/deno symlink is the enable switch, so the binary can stay installed while disabled and never idles on CPU/RAM). The module cache is never deleted on Disable/Remove — a separate confirmed Clear-cache action handles DENO_DIR. PluginRuntimeDetection no longer misreports bun/bunx as needing Node.js/npm. Bun is excluded because its binary statically links LGPL-2.0/2.1 code. No new Gradle dependencies. Signed (V2) with the unchanged production certificate.",
+  "versionCode": 58,
+  "versionName": "1.24.0",
+  "notes": "Mobile Harness Code v1.24.0 — Multi-VPS AI Administrator. Adds a VPS Dashboard (Settings → SSH → VPS Dashboard) and a new pure-JVM vps layer: per-server status + inventory journal, a discovery script that reports OS/hardware/software/Docker/services/ports/security, a controlled RemoteTools catalog (ssh_exec/read/write/systemd/package/docker/inventory/logs/backup) gated by the existing PermissionController via a new PermissionSubject.REMOTE, idempotent checkpointed multi-server plan execution (destructive steps always re-ask), and a dependency-free POSIX server-side runner for long network-resilient tasks. Secrets stay in the Keystore-backed SshSecretStore. No new Gradle dependencies. Signed (V2) with the unchanged production certificate.",
   "artifacts": {
     "online": {
-      "url": "https://github.com/Konprostart/mobile-harness-code/releases/download/v1.23.0/mobile-harness-online.apk",
-      "sha256": "eb8d34f51683ffab2bc1436dc44796bfcdc74bade6c6c97c3973d2a136cb55eb",
-      "sizeBytes": 111100249
+      "url": "https://github.com/Konprostart/mobile-harness-code/releases/download/v1.24.0/mobile-harness-online.apk",
+      "sha256": "14c886c503ea2f8af04a159e3ab612252c0e64c8c35766b0b088058be0275f88",
+      "sizeBytes": 111239513
     }
   }
 }
