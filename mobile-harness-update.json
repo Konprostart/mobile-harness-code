@@ -1,12 +1,12 @@
 {
-  "versionCode": 62,
-  "versionName": "1.25.3",
-  "notes": "Mobile Harness Code v1.25.3 — fixed Sidekick ssh_inventory shell error. The inventory command was wrapped as `sh -c '...'`, but the POSIX script body contains its own single quotes (awk/sed/tr/printf), which terminated the outer string mid-command and produced \"Syntax error: Unterminated quoted string\" / \"unexpected token 'fi'\". Replaced with a quoted heredoc (sh <<'MHC_EOF') so every quote, $ and backtick survives the SSH exec channel and sh pins execution to a POSIX shell. No SSH profile, credential, key, passphrase, host fingerprint or TOFU state was changed (including the active Hetzner 4 profile), and no command was run on any real VPS. Signed (V2) with the unchanged production certificate.",
+  "versionCode": 63,
+  "versionName": "1.26.0",
+  "notes": "Mobile Harness Code v1.26.0 — remote VPS work environment (fully isolated addition).\n\nRemote filesystem over SFTP: one FileSystemHandle contract implemented for both local and remote storage. Every remote path is resolved against the chosen workspace root and re-checked with the server's own realpath, so a symlink cannot redirect a read/write outside the root; deletes never follow a final symlink. SFTP runs behind the existing TOFU host-key gate, so no credential is sent before the pinned key matches.\n\nLong jobs now run on the server: a step that cannot finish inside one SSH exec is deployed to the checkpointed runner (setsid/nohup, per-step state, cancel flag, run log) and resumed by task id after a disconnect or app restart.\n\nDestructive plan steps need an explicit per-step confirmation: they are denied by default and the approval card lists them so only the ticked ones run. Local danger-full-access/auto-approve modes are never propagated to a server.\n\nRemote AI agents: install/version/dependency probes per server, then protocol sessions over a long-lived duplex SSH channel for DeepSeek Harness, Goose and Claude Code, reusing the app's existing parsers. Antigravity is reported as not remotely drivable rather than faked.\n\nGeneric server management (resources, ports, services, network, databases, toolchain, TLS, DNS, service actions, database backups, firewall), remote build/artifact verification and deploy planning (systemd / docker compose / plain process) with snapshots, health checks and rollback.\n\nNo SSH profile, credential, key, passphrase, host fingerprint or TOFU state was changed (including the active Hetzner 4 profile), and no command was run on any real VPS. Local workspace, terminal, agents, build system and permissions are unchanged. Signed (V2) with the unchanged production certificate.",
   "artifacts": {
     "online": {
-      "url": "https://github.com/Konprostart/mobile-harness-code/releases/download/v1.25.3/mobile-harness-online.apk",
-      "sha256": "441d2a15ab4ad00506fa7e2482f5b0710ed7977b513840bfe948eed6e50b8ae0",
-      "sizeBytes": 111333721
+      "url": "https://github.com/Konprostart/mobile-harness-code/releases/download/v1.26.0/mobile-harness-online.apk",
+      "sha256": "d050ec43cb3e210b4fd1da0773153fce634788f7d079815a12c04e37268d7fea",
+      "sizeBytes": 111534425
     }
   }
 }
