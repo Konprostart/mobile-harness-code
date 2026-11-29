@@ -1,11 +1,11 @@
 {
-  "versionCode": 61,
-  "versionName": "1.25.2",
-  "notes": "Mobile Harness Code v1.25.2 — SSH card layout fix. The Edit and Delete buttons were at the end of a single non-wrapping row together with three wide text buttons, so on narrow phones the trash (Delete) icon was pushed off the edge of the card and was invisible. Now Edit and Delete sit in the title row (always visible), Delete has a red background so it is unmistakable in light/dark/dynamic themes, and the action buttons (Test connection, Run command, Open terminal, Disconnect) wrap onto additional lines instead of being clipped. Delete still asks for confirmation showing the server name and host:port, and only affects the selected profile (plus its Keystore credentials, host fingerprint, tunnel/terminal and VPS record). The interactive SSH terminal is unchanged. Signed (V2) with the unchanged production certificate.",
+  "versionCode": 62,
+  "versionName": "1.25.3",
+  "notes": "Mobile Harness Code v1.25.3 — fixed Sidekick ssh_inventory shell error. The inventory command was wrapped as `sh -c '...'`, but the POSIX script body contains its own single quotes (awk/sed/tr/printf), which terminated the outer string mid-command and produced \"Syntax error: Unterminated quoted string\" / \"unexpected token 'fi'\". Replaced with a quoted heredoc (sh <<'MHC_EOF') so every quote, $ and backtick survives the SSH exec channel and sh pins execution to a POSIX shell. No SSH profile, credential, key, passphrase, host fingerprint or TOFU state was changed (including the active Hetzner 4 profile), and no command was run on any real VPS. Signed (V2) with the unchanged production certificate.",
   "artifacts": {
     "online": {
-      "url": "https://github.com/Konprostart/mobile-harness-code/releases/download/v1.25.2/mobile-harness-online.apk",
-      "sha256": "dcb8858724b2a3b85d4978d15e1734e0a0172253e16f8166af50617767af1052",
+      "url": "https://github.com/Konprostart/mobile-harness-code/releases/download/v1.25.3/mobile-harness-online.apk",
+      "sha256": "441d2a15ab4ad00506fa7e2482f5b0710ed7977b513840bfe948eed6e50b8ae0",
       "sizeBytes": 111333721
     }
   }
