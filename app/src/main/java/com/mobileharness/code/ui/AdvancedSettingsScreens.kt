@@ -26,9 +26,11 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.AlertDialog
@@ -1547,12 +1549,14 @@ fun SshSettings(
     profiles: List<SshProfile>,
     testingProfileId: String?,
     runningTunnelIds: Set<String>,
+    activeShellProfileId: String?,
     pendingTofu: SshTofuPrompt?,
     commandResult: SshCommandResult?,
     onSave: (SshProfile, String?, String?, String?) -> Unit,
     onDelete: (String) -> Unit,
     onTest: (String) -> Unit,
     onToggleTunnel: (String, Boolean) -> Unit,
+    onDisconnect: (String) -> Unit,
     onConfirmTofu: () -> Unit,
     onDismissTofu: () -> Unit,
     onResetFingerprint: (String) -> Unit,
@@ -1560,11 +1564,14 @@ fun SshSettings(
     onDismissCommandResult: () -> Unit,
     onOpenTerminal: (String) -> Unit,
     onOpenVpsDashboard: () -> Unit = {},
+    onClearHistory: () -> Unit = {},
 ) {
     var editingProfileId by rememberSaveable { mutableStateOf<String?>(null) }
     val editingProfile = profiles.firstOrNull { it.id == editingProfileId }
     var runningCommandFor by rememberSaveable { mutableStateOf<String?>(null) }
     var commandText by rememberSaveable { mutableStateOf("") }
+    var pendingDelete by rememberSaveable { mutableStateOf<String?>(null) }
+    val deletingProfile = profiles.firstOrNull { it.id == pendingDelete }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (profiles.isEmpty()) {
@@ -1579,9 +1586,11 @@ fun SshSettings(
                     profile = profile,
                     testing = testingProfileId == profile.id,
                     tunnelRunning = profile.id in runningTunnelIds,
+                    shellActive = profile.id == activeShellProfileId,
                     onToggleTunnel = { onToggleTunnel(profile.id, it) },
+                    onDisconnect = { onDisconnect(profile.id) },
                     onEdit = { editingProfileId = profile.id },
-                    onDelete = { onDelete(profile.id) },
+                    onDelete = { pendingDelete = profile.id },
                     onTest = { onTest(profile.id) },
                     onRunCommand = { runningCommandFor = profile.id },
                     onOpenTerminal = { onOpenTerminal(profile.id) },
@@ -1598,19 +1607,40 @@ fun SshSettings(
             Text(stringResource(R.string.ssh_add_server))
         }
 
-        OutlinedButton(
-            onClick = onOpenVpsDashboard,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Icon(Icons.Default.Build, null, Modifier.size(17.dp))
-            Spacer(Modifier.width(7.dp))
-            Text(stringResource(R.string.vps_dashboard_open))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(
+                onClick = onOpenVpsDashboard,
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(Icons.Default.Build, null, Modifier.size(17.dp))
+                Spacer(Modifier.width(7.dp))
+                Text(stringResource(R.string.vps_dashboard_open), fontSize = 12.sp)
+            }
+            OutlinedButton(
+                onClick = onClearHistory,
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(Icons.Default.DeleteSweep, null, Modifier.size(17.dp))
+                Spacer(Modifier.width(7.dp))
+                Text(stringResource(R.string.ssh_clear_history), fontSize = 12.sp)
+            }
         }
 
         Text(
             stringResource(R.string.ssh_note),
             fontSize = 11.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+
+    deletingProfile?.let { profile ->
+        SshDeleteConfirmDialog(
+            profile = profile,
+            onConfirm = {
+                onDelete(profile.id)
+                pendingDelete = null
+            },
+            onDismiss = { pendingDelete = null },
         )
     }
 
@@ -1662,7 +1692,9 @@ private fun SshProfileRow(
     profile: SshProfile,
     testing: Boolean,
     tunnelRunning: Boolean,
+    shellActive: Boolean,
     onToggleTunnel: (Boolean) -> Unit,
+    onDisconnect: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onTest: () -> Unit,
@@ -1724,6 +1756,13 @@ private fun SshProfileRow(
                     Icon(Icons.Default.Terminal, null, Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(stringResource(R.string.ssh_open_terminal), fontSize = 12.sp)
+                }
+                if (tunnelRunning || shellActive) {
+                    OutlinedButton(onClick = onDisconnect) {
+                        Icon(Icons.Default.LinkOff, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.ssh_disconnect), fontSize = 12.sp)
+                    }
                 }
                 IconButton(onClick = onEdit, modifier = Modifier.size(36.dp)) {
                     Icon(Icons.Default.Edit, stringResource(R.string.ssh_edit_server), Modifier.size(18.dp))
@@ -1919,6 +1958,40 @@ private fun SshTofuDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.ssh_tofu_cancel)) }
+        },
+    )
+}
+
+@Composable
+private fun SshDeleteConfirmDialog(
+    profile: SshProfile,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.ssh_delete_confirm_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    stringResource(R.string.ssh_delete_confirm_message, profile.name, profile.endpointLabel()),
+                    fontSize = 13.sp,
+                )
+                Text(
+                    profile.endpointLabel(),
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text(stringResource(R.string.ssh_delete_confirm_button), color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.ssh_cancel)) }
         },
     )
 }

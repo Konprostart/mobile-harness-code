@@ -833,6 +833,11 @@
     <string name="vps_plan_destructive_note">Τα καταστροφικά βήματα εμφανίζονται αλλά δεν εκτελούνται αυτόματα — χρειάζονται δική σας ενέργεια.</string>
     <string name="ssh_edit_server">Edit SSH server</string>
     <string name="ssh_delete_server">Delete server</string>
+    <string name="ssh_disconnect">Disconnect</string>
+    <string name="ssh_clear_history">Clear history</string>
+    <string name="ssh_delete_confirm_title">Delete server?</string>
+    <string name="ssh_delete_confirm_message">Delete %1$s (%2$s)? This also removes its saved password or key, host fingerprint and any live connection.</string>
+    <string name="ssh_delete_confirm_button">Delete</string>
     <string name="ssh_test_connection">Test connection</string>
     <string name="ssh_name_label">Server name</string>
     <string name="ssh_host_label">Host (IP or hostname)</string>

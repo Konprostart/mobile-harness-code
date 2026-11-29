@@ -944,6 +944,7 @@ data class AppUiState(
     val sshProfiles: List<SshProfile> = emptyList(),
     val sshTestingProfileId: String? = null,
     val sshRunningTunnelIds: Set<String> = emptySet(),
+    val sshShellProfileId: String? = null,
     val sshPendingTofu: SshTofuPrompt? = null,
     val sshCommandResult: SshCommandResult? = null,
     val vpsRecords: List<VpsRecord> = emptyList(),
@@ -2583,13 +2584,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(sshProfiles = updated) }
     }
 
-    /** Removes an SSH profile, its secrets, and any live tunnel. */
+    /**
+     * Removes an SSH profile together with everything that belongs to it: its encrypted secrets,
+     * its pinned host fingerprint, any live tunnel, its open terminal shell, and its VPS
+     * administrative record. Nothing from another server is touched.
+     */
     fun deleteSshProfile(profileId: String) {
-        sshController.stopTunnel(_state.value.sshProfiles.firstOrNull { it.id == profileId } ?: return)
+        val profile = _state.value.sshProfiles.firstOrNull { it.id == profileId }
+        if (profile != null) {
+            sshController.stopTunnel(profile)
+            if (_state.value.sshShellProfileId == profileId) closeSshTerminal()
+        }
         sshSecrets.remove(profileId)
+        vpsStore.remove(profileId)
         val updated = _state.value.sshProfiles.filterNot { it.id == profileId }
         preferences.saveSshProfiles(updated)
-        _state.update { it.copy(sshProfiles = updated) }
+        _state.update {
+            it.copy(
+                sshProfiles = updated,
+                vpsRecords = vpsStore.all(),
+                sshRunningTunnelIds = it.sshRunningTunnelIds - profileId,
+            )
+        }
+    }
+
+    /**
+     * Disconnects a single server without deleting it: stops its tunnel and closes its terminal
+     * shell (if that server owns it). The profile and its securely stored credentials are kept.
+     */
+    fun disconnectSshProfile(profileId: String) {
+        val profile = _state.value.sshProfiles.firstOrNull { it.id == profileId }
+        if (profile != null) sshController.stopTunnel(profile)
+        if (_state.value.sshShellProfileId == profileId) closeSshTerminal()
+        _state.update { it.copy(sshRunningTunnelIds = it.sshRunningTunnelIds - profileId) }
     }
 
     /** Runs the TOFU-gated connection test; on first use it surfaces the fingerprint for confirmation. */
@@ -2861,12 +2888,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 is SshController.ShellOpenOutcome.Connected -> {
                     val session = outcome.session
                     sshShellSession = session
+                    _state.update { it.copy(sshShellProfileId = profile.id) }
                     // Apply the latest measured size if the UI measured after the connect started.
                     session.resize(sshTerminalCols, sshTerminalRows)
                     session.onOutput = { _sshTerminalLines.value = session.screen.visibleLines() }
                     session.onClosed = { reason ->
                         viewModelScope.launch {
                             sshShellSession = null
+                            _state.update { it.copy(sshShellProfileId = null) }
                             _sshTerminalConnected.value = false
                             _sshTerminalConnecting.value = false
                             SshLog.record(
@@ -2906,6 +2935,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _sshTerminalConnecting.value = false
         _sshTerminalError.value = null
         _sshTerminalLines.value = emptyList()
+        _state.update { it.copy(sshShellProfileId = null) }
     }
 
     /**
@@ -2923,6 +2953,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _sshTerminalConnected.value = false
         _sshTerminalConnecting.value = false
         _sshTerminalError.value = str(R.string.ssh_terminal_connection_lost)
+        _state.update { it.copy(sshShellProfileId = null) }
     }
 
     /** Sends a typed line (the shell echoes it) to the remote PTY. */

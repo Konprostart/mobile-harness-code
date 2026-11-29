@@ -47,6 +47,9 @@ class SshClient(
     private val readTimeoutMillis: Int = 30_000,
 ) {
     fun connectTransport(profile: SshProfile): SshConnectResult {
+        // The full BouncyCastle provider must be registered before the handshake, otherwise
+        // sshj's curve25519-sha256 / ssh-ed25519 negotiation fails with "No such algorithm".
+        SshCrypto.ensureBouncyCastle()
         val ssh = SSHClient()
         val captured = AtomicReference<PublicKey?>(null)
         return runCatching {
@@ -67,7 +70,7 @@ class SshClient(
             SshConnectResult.Success(SshConnection(ssh, fingerprint), fingerprint)
         }.getOrElse {
             runCatching { ssh.disconnect() }
-            SshConnectResult.Failure(it.message ?: "SSH connection failed")
+            SshConnectResult.Failure(SshCrypto.friendlyFailure(it))
         }
     }
 

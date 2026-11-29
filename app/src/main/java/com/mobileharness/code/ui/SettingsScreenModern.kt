@@ -242,6 +242,7 @@ fun SettingsScreen(
     onDeleteSshProfile: (String) -> Unit = {},
     onTestSshProfile: (String) -> Unit = {},
     onSetSshTunnel: (String, Boolean) -> Unit = { _, _ -> },
+    onDisconnectSshProfile: (String) -> Unit = {},
     onConfirmSshTofu: () -> Unit = {},
     onDismissSshTofu: () -> Unit = {},
     onResetSshFingerprint: (String) -> Unit = {},
@@ -1064,12 +1065,14 @@ fun SettingsScreen(
                         profiles = state.sshProfiles,
                         testingProfileId = state.sshTestingProfileId,
                         runningTunnelIds = state.sshRunningTunnelIds,
+                        activeShellProfileId = state.sshShellProfileId,
                         pendingTofu = state.sshPendingTofu,
                         commandResult = state.sshCommandResult,
                         onSave = onSaveSshProfile,
                         onDelete = onDeleteSshProfile,
                         onTest = onTestSshProfile,
                         onToggleTunnel = onSetSshTunnel,
+                        onDisconnect = onDisconnectSshProfile,
                         onConfirmTofu = onConfirmSshTofu,
                         onDismissTofu = onDismissSshTofu,
                         onResetFingerprint = onResetSshFingerprint,
@@ -1077,6 +1080,7 @@ fun SettingsScreen(
                         onDismissCommandResult = onDismissSshCommandResult,
                         onOpenTerminal = onOpenSshTerminal,
                         onOpenVpsDashboard = onOpenVpsDashboard,
+                        onClearHistory = onClearDevToolsSshLog,
                     )
                 }
             }

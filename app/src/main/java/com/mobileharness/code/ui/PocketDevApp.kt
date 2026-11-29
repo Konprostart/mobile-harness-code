@@ -2778,6 +2778,7 @@ private fun RootScreenHost(
                     onDeleteSshProfile = viewModel::deleteSshProfile,
                     onTestSshProfile = viewModel::testSshProfile,
                     onSetSshTunnel = viewModel::setSshTunnel,
+                    onDisconnectSshProfile = viewModel::disconnectSshProfile,
                     onConfirmSshTofu = viewModel::confirmSshTofu,
                     onDismissSshTofu = viewModel::dismissSshTofu,
                     onResetSshFingerprint = viewModel::resetSshFingerprint,
