@@ -691,4 +691,5 @@
     <string name="workspace_tools_subtitle">Permite al asistente buscar, leer y mapear tus archivos privados del espacio de trabajo (solo lectura, nunca salen del dispositivo).</string>
     <string name="skills_title">Habilidades</string>
     <string name="skills_subtitle">Paquetes de instrucciones opcionales que moldean cómo responde el asistente.</string>
+    <string name="vps_plan_destructive_approve_step">Aprobar el paso destructivo {step}</string>
 </resources>

@@ -40,8 +40,18 @@ interface RemoteToolHost {
     /** Runs one agent-visible tool. Read-only tools run; the plan tool returns [RemoteHostResult.PlanPending]. */
     suspend fun run(toolName: String, arguments: JSONObject): RemoteHostResult
 
-    /** Executes a user-approved plan (installs session grants, runs, cleans up) and returns the final plan. */
-    suspend fun executeApproved(plan: RemotePlan): RemotePlan
+    /**
+     * Executes a user-approved plan (installs session grants, runs, cleans up) and returns the final
+     * plan.
+     *
+     * [approvedDestructiveStepIds] carries the user's *explicit, per-step* confirmation for
+     * destructive steps. Destructive steps whose id is not listed are denied, so a plan-level
+     * approval alone can never authorize a destructive action.
+     */
+    suspend fun executeApproved(
+        plan: RemotePlan,
+        approvedDestructiveStepIds: Set<String> = emptySet(),
+    ): RemotePlan
 }
 
 /** The agent-facing tool catalog, distinct from the internal execution catalog. */
@@ -50,6 +60,16 @@ object RemoteAgentTools {
         RemoteToolCatalog.find(RemoteToolCatalog.SSH_INVENTORY)!!,
         RemoteToolCatalog.find(RemoteToolCatalog.SSH_READ)!!,
         RemoteToolCatalog.find(RemoteToolCatalog.SSH_LOGS)!!,
+        // Generic, read-only server discovery: the agent can see what the VPS actually has before
+        // proposing any change.
+        RemoteToolCatalog.find(RemoteSystemCommands.HOST_RESOURCES)!!,
+        RemoteToolCatalog.find(RemoteSystemCommands.HOST_PORTS)!!,
+        RemoteToolCatalog.find(RemoteSystemCommands.SERVICES)!!,
+        RemoteToolCatalog.find(RemoteSystemCommands.NETWORK)!!,
+        RemoteToolCatalog.find(RemoteSystemCommands.DATABASES)!!,
+        RemoteToolCatalog.find(RemoteSystemCommands.TOOLCHAIN)!!,
+        RemoteToolCatalog.find(RemoteSystemCommands.DNS)!!,
+        RemoteToolCatalog.find(RemoteSystemCommands.TLS)!!,
         RemotePlanBuilder.planTool(),
     )
 }
@@ -109,6 +129,9 @@ object RemotePlanBuilder {
                 description = obj.optString("description", "").trim(),
                 mutating = obj.optBoolean("mutating", true),
                 destructive = destructive,
+                // Steps that cannot finish inside one SSH exec are routed to the server runner even
+                // when the agent forgot to flag them.
+                longRunning = obj.optBoolean("longRunning", false) || LongRunningHeuristics.isLikelyLong(command),
             )
         }
         return Result.success(RemotePlan(goal = goal, steps = steps, status = RemotePlanStatus.DRAFT))

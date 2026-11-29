@@ -36,6 +36,18 @@ sealed interface SshTunnelStartResult {
     data class Failure(val message: String) : SshTunnelStartResult
 }
 
+/** Outcome of opening the SFTP subsystem for remote file operations. */
+sealed interface SftpStartResult {
+    data class Success(val session: SshjSftpSession) : SftpStartResult
+    data class Failure(val message: String) : SftpStartResult
+}
+
+/** Outcome of opening a long-lived duplex process stream (stdin/stdout kept open). */
+sealed interface ProcessStreamStartResult {
+    data class Success(val stream: SshjProcessStream) : ProcessStreamStartResult
+    data class Failure(val message: String) : ProcessStreamStartResult
+}
+
 /**
  * Thin, fail-closed wrapper over sshj. [connectTransport] establishes the SSH transport with a
  * promiscuous host-key verifier and captures the server fingerprint — but it NEVER authenticates,
@@ -145,6 +157,32 @@ class SshConnection internal constructor(
             throw t
         }
     }.getOrElse { SshShellStartResult.Failure(it.message ?: "Could not start shell") }
+
+    /**
+     * Opens the SFTP subsystem on this authenticated connection. On success the returned session
+     * owns the transport: it closes both the SFTP subsystem and the SSH client when closed, so the
+     * caller must NOT also call [close].
+     */
+    fun openSftp(): SftpStartResult = runCatching {
+        SftpStartResult.Success(SshjSftpSession(ssh, ssh.newSFTPClient()))
+    }.getOrElse { SftpStartResult.Failure(it.message ?: "Could not open SFTP") }
+
+    /**
+     * Starts [command] and keeps its stdin/stdout open for two-way, line-oriented I/O. Unlike
+     * [exec] this does not wait for the command to finish, so it is the transport for long-lived
+     * agent protocol sessions (JSON-RPC / stream-json). On success the returned stream owns this
+     * transport (do not call [close] separately).
+     */
+    fun openProcessStream(command: String): ProcessStreamStartResult = runCatching {
+        val session = ssh.startSession()
+        try {
+            val started = session.exec(command)
+            ProcessStreamStartResult.Success(SshjProcessStream(ssh, session, started))
+        } catch (t: Throwable) {
+            runCatching { session.close() }
+            throw t
+        }
+    }.getOrElse { ProcessStreamStartResult.Failure(it.message ?: "Could not start the remote process") }
 
     fun close() {
         runCatching { ssh.disconnect() }

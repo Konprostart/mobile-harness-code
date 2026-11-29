@@ -691,4 +691,5 @@
     <string name="workspace_tools_subtitle">Позволяет ассистенту искать, читать и картировать файлы вашей личной рабочей области (только чтение, никогда не покидает устройство).</string>
     <string name="skills_title">Навыки</string>
     <string name="skills_subtitle">Необязательные пакеты инструкций, определяющие, как ассистент отвечает.</string>
+    <string name="vps_plan_destructive_approve_step">Одобрить разрушительный шаг {step}</string>
 </resources>

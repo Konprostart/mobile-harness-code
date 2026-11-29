@@ -1,5 +1,7 @@
 package com.mobileharness.code.network.ssh
 
+import com.mobileharness.code.vps.RemoteProcessStream
+import com.mobileharness.code.vps.SftpSession
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -32,6 +34,16 @@ class SshController(
     sealed interface ShellOpenOutcome {
         data class Connected(val session: SshShellSession) : ShellOpenOutcome
         data class Failed(val message: String) : ShellOpenOutcome
+    }
+
+    sealed interface FileSessionOutcome {
+        data class Opened(val session: SftpSession, val fingerprint: String) : FileSessionOutcome
+        data class Failed(val message: String) : FileSessionOutcome
+    }
+
+    sealed interface ProcessStreamOutcome {
+        data class Opened(val stream: RemoteProcessStream, val fingerprint: String) : ProcessStreamOutcome
+        data class Failed(val message: String) : ProcessStreamOutcome
     }
 
     /** Captures the server fingerprint without authenticating. Returns null on transport failure. */
@@ -188,6 +200,66 @@ class SshController(
     }
 
     fun isTunnelRunning(profileId: String): Boolean = tunnels[profileId]?.isRunning() == true
+
+    /**
+     * Opens the SFTP subsystem for [profile] behind the exact same TOFU gate as every other SSH
+     * operation: an unknown or changed host key fails closed *before* any credential is sent, and
+     * only then is the client authenticated and SFTP started. The returned session owns its SSH
+     * transport and must be closed by the caller.
+     */
+    fun openFileSession(profile: SshProfile): FileSessionOutcome {
+        val connection = connectVerified(profile)
+            ?: return FileSessionOutcome.Failed("Server not verified. Run \"Test connection\" first.")
+        return authenticate(profile, connection).let { auth ->
+            if (auth is SshAuthResult.Failure) {
+                connection.close()
+                log(profile, SshStage.AUTH, auth.message)
+                FileSessionOutcome.Failed(auth.message)
+            } else {
+                when (val opened = connection.openSftp()) {
+                    is SftpStartResult.Success -> {
+                        log(profile, SshStage.EXEC, "sftp opened")
+                        FileSessionOutcome.Opened(opened.session, connection.fingerprint)
+                    }
+                    is SftpStartResult.Failure -> {
+                        connection.close()
+                        log(profile, SshStage.ERROR, opened.message)
+                        FileSessionOutcome.Failed(opened.message)
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Starts a long-lived duplex process (stdin/stdout kept open) for [profile], behind the same
+     * TOFU gate as every other SSH operation. Used for remote AI agents, whose JSON-RPC sessions run
+     * far longer than a single `exec` allows. The returned stream owns its SSH transport.
+     */
+    fun openProcessStream(profile: SshProfile, command: String): ProcessStreamOutcome {
+        if (command.isBlank()) return ProcessStreamOutcome.Failed("Empty command.")
+        val connection = connectVerified(profile)
+            ?: return ProcessStreamOutcome.Failed("Server not verified. Run \"Test connection\" first.")
+        return authenticate(profile, connection).let { auth ->
+            if (auth is SshAuthResult.Failure) {
+                connection.close()
+                log(profile, SshStage.AUTH, auth.message)
+                ProcessStreamOutcome.Failed(auth.message)
+            } else {
+                when (val started = connection.openProcessStream(command)) {
+                    is ProcessStreamStartResult.Success -> {
+                        log(profile, SshStage.EXEC, "process stream started")
+                        ProcessStreamOutcome.Opened(started.stream, connection.fingerprint)
+                    }
+                    is ProcessStreamStartResult.Failure -> {
+                        connection.close()
+                        log(profile, SshStage.ERROR, started.message)
+                        ProcessStreamOutcome.Failed(started.message)
+                    }
+                }
+            }
+        }
+    }
 
     /** Connects and verifies TOFU; returns a live connection on Match, or null (fail-closed). */
     private fun connectVerified(profile: SshProfile): SshConnection? {

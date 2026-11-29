@@ -691,4 +691,5 @@
     <string name="workspace_tools_subtitle">让助手搜索、读取和映射你的私人工作区文件（只读，绝不离开设备）。</string>
     <string name="skills_title">技能</string>
     <string name="skills_subtitle">可选的指令包，塑造助手的回答方式。</string>
+    <string name="vps_plan_destructive_approve_step">批准破坏性步骤 {step}</string>
 </resources>

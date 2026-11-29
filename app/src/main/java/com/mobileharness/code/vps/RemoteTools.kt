@@ -130,6 +130,72 @@ object RemoteToolCatalog {
             mutating = true,
             destructive = true,
         ),
+        RemoteTool(
+            RemoteSystemCommands.HOST_RESOURCES,
+            "Report CPU count, load, memory, disk usage and the top processes. Read-only.",
+            """{"type":"object","properties":{}}""",
+            mutating = false,
+        ),
+        RemoteTool(
+            RemoteSystemCommands.HOST_PORTS,
+            "List listening sockets and the processes that own them (ss/netstat). Read-only.",
+            """{"type":"object","properties":{}}""",
+            mutating = false,
+        ),
+        RemoteTool(
+            RemoteSystemCommands.SERVICES,
+            "Detect the init system and list running/failed services (systemd or OpenRC). Read-only.",
+            """{"type":"object","properties":{}}""",
+            mutating = false,
+        ),
+        RemoteTool(
+            RemoteSystemCommands.NETWORK,
+            "Show interfaces, routes and firewall status (ufw/firewalld/iptables). Read-only.",
+            """{"type":"object","properties":{}}""",
+            mutating = false,
+        ),
+        RemoteTool(
+            RemoteSystemCommands.DATABASES,
+            "Detect installed and running database engines and find SQLite files. Read-only.",
+            """{"type":"object","properties":{}}""",
+            mutating = false,
+        ),
+        RemoteTool(
+            RemoteSystemCommands.TOOLCHAIN,
+            "Detect the development toolchain (git, node, python, java, gradle, rust, go, docker) and the package manager. Read-only.",
+            """{"type":"object","properties":{}}""",
+            mutating = false,
+        ),
+        RemoteTool(
+            RemoteSystemCommands.TLS,
+            "Read the TLS certificate subject, issuer and validity dates for a host and port. Read-only.",
+            """{"type":"object","properties":{"host":{"type":"string"},"port":{"type":"integer"}},"required":["host"]}""",
+            mutating = false,
+        ),
+        RemoteTool(
+            RemoteSystemCommands.DNS,
+            "Resolve a domain name on the server (A/AAAA via getent, dig or host). Read-only.",
+            """{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}""",
+            mutating = false,
+        ),
+        RemoteTool(
+            RemoteSystemCommands.SERVICE_ACTION,
+            "Start, stop, restart, reload, enable or disable a service unit. Mutating; stop/disable are destructive.",
+            """{"type":"object","properties":{"unit":{"type":"string"},"action":{"type":"string","enum":["start","stop","restart","reload","enable","disable","status"]}},"required":["unit","action"]}""",
+            mutating = true,
+        ),
+        RemoteTool(
+            RemoteSystemCommands.DB_BACKUP,
+            "Create a logical backup (pg_dump/mysqldump/mongodump/sqlite .backup) of one database into a directory. Mutating.",
+            """{"type":"object","properties":{"engine":{"type":"string","enum":["postgres","mysql","mariadb","mongo","sqlite"]},"database":{"type":"string","description":"database name (or absolute file path for sqlite)"},"directory":{"type":"string","description":"absolute destination directory (default /root/mhc-backups)"}},"required":["engine","database"]}""",
+            mutating = true,
+        ),
+        RemoteTool(
+            RemoteSystemCommands.FIREWALL,
+            "Read firewall status (action=status) or open/close a port. open/close are destructive and require explicit approval.",
+            """{"type":"object","properties":{"action":{"type":"string","enum":["status","open","close"]},"port":{"type":"integer"},"protocol":{"type":"string","enum":["tcp","udp"]}},"required":["action"]}""",
+            mutating = true,
+        ),
     )
 
     fun catalog(): List<RemoteTool> = TOOLS
@@ -159,6 +225,7 @@ object RemoteTools {
         val command = buildCommand(toolName, arguments)
             ?: return RemoteToolResult.Failure("Invalid arguments for \"$toolName\".")
         val destructive = tool.destructive ||
+            RemoteSystemCommands.isDestructive(toolName, arguments) ||
             com.mobileharness.code.permission.DestructiveOpClassifier.isDestructive(toolName, command)
         return when (val auth = authorize(
             RemoteAuthorizationRequest(profileId, toolName, command, tool.mutating, destructive),
@@ -247,7 +314,9 @@ object RemoteTools {
                 val target = safePath(arguments.optString("target")) ?: return null
                 "mkdir -p -- $target && tar -xzf $archive -C $target 2>&1"
             }
-            else -> null
+            // Generic server-management tools (resources, ports, services, network, databases,
+            // toolchain, TLS, DNS, service actions, DB backup, firewall).
+            else -> RemoteSystemCommands.build(toolName, arguments)
         }
     }
 

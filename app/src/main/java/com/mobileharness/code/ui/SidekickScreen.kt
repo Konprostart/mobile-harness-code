@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -61,6 +62,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -250,13 +252,15 @@ fun SidekickScreen(onClose: () -> Unit) {
         }
     }
 
-    fun approvePlan() {
+    fun approvePlan(approvedDestructiveStepIds: Set<String> = emptySet()) {
         val plan = pendingPlan ?: return
         pendingPlan = null
         planRunning = true
         messages.add(SidekickMessage(fromUser = false, text = context.getString(R.string.vps_plan_running)))
         scope.launch {
-            val result = withContext(Dispatchers.IO) { host.executeApproved(plan) }
+            val result = withContext(Dispatchers.IO) {
+                host.executeApproved(plan, approvedDestructiveStepIds)
+            }
             planRunning = false
             messages.add(SidekickMessage(fromUser = false, text = summarizePlan(result)))
         }
@@ -639,10 +643,13 @@ private fun RowScope.SidekickModeButton(
 private fun RemotePlanApprovalCard(
     plan: RemotePlan,
     running: Boolean,
-    onApprove: () -> Unit,
+    onApprove: (Set<String>) -> Unit,
     onReject: () -> Unit,
 ) {
     val destructiveSteps = plan.steps.filter { it.destructive }
+    // Nothing destructive may run on a plan-level approval alone: each destructive step must be
+    // ticked explicitly here, and its id is what the executor honours.
+    val approvedDestructive = remember(plan.id) { mutableStateMapOf<String, Boolean>() }
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -669,9 +676,31 @@ private fun RemotePlanApprovalCard(
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.error,
                 )
+                destructiveSteps.forEach { step ->
+                    val index = plan.steps.indexOf(step) + 1
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = approvedDestructive[step.id] == true,
+                            onCheckedChange = { checked -> approvedDestructive[step.id] = checked },
+                            enabled = !running,
+                        )
+                        Text(
+                            stringResource(R.string.vps_plan_destructive_approve_step, index),
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onApprove, enabled = !running) {
+                Button(
+                    onClick = {
+                        onApprove(
+                            approvedDestructive.filterValues { it }.keys.toSet(),
+                        )
+                    },
+                    enabled = !running,
+                ) {
                     if (running) {
                         CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
                     } else {

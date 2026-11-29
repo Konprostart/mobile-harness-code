@@ -22,7 +22,9 @@ import com.mobileharness.code.vps.RemoteServerRef
 import com.mobileharness.code.vps.RemoteTool
 import com.mobileharness.code.vps.RemoteToolHost
 import com.mobileharness.code.vps.RemoteToolResult
+import com.mobileharness.code.vps.RemoteTaskStore
 import com.mobileharness.code.vps.RemoteTools
+import com.mobileharness.code.vps.ServerTaskRunner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -42,6 +44,7 @@ class VpsRemoteToolHost private constructor(
     private val preferences: AppPreferences,
     private val sshController: SshController,
     private val planStore: RemotePlanStore,
+    private val taskStore: RemoteTaskStore,
 ) : RemoteToolHost {
 
     init {
@@ -83,11 +86,26 @@ class VpsRemoteToolHost private constructor(
         return RemoteHostResult.ToolOutput(text)
     }
 
-    override suspend fun executeApproved(plan: RemotePlan): RemotePlan {
+    override suspend fun executeApproved(
+        plan: RemotePlan,
+        approvedDestructiveStepIds: Set<String>,
+    ): RemotePlan {
         val grants = RemotePlanGrants.planRules(plan)
         grants.forEach { PermissionController.upsert(it) }
         try {
-            val executor = RemotePlanExecutor(runner, RemotePermission.authorize())
+            val executor = RemotePlanExecutor(
+                runner = runner,
+                authorize = RemotePermission.authorize(),
+                // Long steps (installs, builds, migrations) are handed to the server-side runner so
+                // they survive a dropped phone connection.
+                taskRunner = ServerTaskRunner(
+                    runner = runner,
+                    authorize = RemotePermission.authorize(),
+                    store = taskStore,
+                ),
+                // Only the exact steps the user ticked may run destructively.
+                destructiveApproval = { step -> step.id in approvedDestructiveStepIds },
+            )
             val result = withContext(Dispatchers.IO) {
                 executor.execute(plan) { checkpoint -> planStore.save(checkpoint) }
             }
@@ -157,6 +175,7 @@ class VpsRemoteToolHost private constructor(
                 preferences = preferences,
                 sshController = controller,
                 planStore = RemotePlanStore(appContext.filesDir),
+                taskStore = RemoteTaskStore(appContext.filesDir),
             )
         }
 
