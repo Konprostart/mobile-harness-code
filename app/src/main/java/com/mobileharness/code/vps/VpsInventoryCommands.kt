@@ -3,17 +3,38 @@ package com.mobileharness.code.vps
 /**
  * Builds the remote discovery command and parses its output into [VpsInventory].
  *
- * The command is a single POSIX `sh` script that emits machine-readable `MHC_KEY=VALUE` lines
- * (plus `MHC_SERVICE=`/`MHC_PORT=`/`MHC_SEC=` repeatable lines). Using a delimiter the app fully
- * controls — instead of parsing raw `df -h` / `/proc` output — keeps discovery robust across
- * distributions and unit-testable without a live server. Every probe is guarded so a missing
- * binary (e.g. no Docker) degrades to an empty value instead of failing the whole inventory.
+ * The command emits machine-readable `MHC_KEY=VALUE` lines (plus `MHC_SERVICE=`/`MHC_PORT=`/
+ * `MHC_SEC=` repeatable lines). Using a delimiter the app fully controls — instead of parsing raw
+ * `df -h` / `/proc` output — keeps discovery robust across distributions and unit-testable without
+ * a live server. Every probe is guarded so a missing binary (e.g. no Docker) degrades to an empty
+ * value instead of failing the whole inventory.
+ *
+ * ## Transport (why a quoted heredoc, not `sh -c '...'`)
+ *
+ * The script is a raw POSIX `sh` program fed to `sh` through a quoted heredoc:
+ *
+ * ```
+ * sh <<'MHC_EOF'
+ * printf "MHC_HOSTNAME=%s\n" "$(hostname)"
+ * ...
+ * MHC_EOF
+ * ```
+ *
+ * The previous `sh -c '...'` wrapper broke because the script body contains single quotes of its
+ * own (`awk '...'`, `sed 's/^ //'`, `tr -d '"'`, `printf 'unknown'`). Those embedded quotes
+ * terminated the outer single-quoted string mid-command, producing
+ * `Syntax error: Unterminated quoted string` / `syntax error near unexpected token 'fi'`.
+ *
+ * A *quoted* heredoc (`<<'MHC_EOF'`) is the safe fix: the quoted delimiter disables all shell
+ * expansion inside the body, so every `$`, backtick and quote in the script is passed verbatim to
+ * `sh`, and `sh` pins execution to a POSIX shell regardless of the user's login shell. It also
+ * stays within [com.mobileharness.code.network.ssh.SshCommand.MAX_COMMAND_CHARS] (unlike a
+ * base64 round-trip, which inflates the payload past that limit).
  */
 object VpsInventoryCommands {
 
-    /** Builds the complete discovery script, safe to run as a single `sh -c` payload. */
-    fun buildInventoryCommand(): String = """
-        sh -c '
+    /** The discovery script as a raw POSIX `sh` program (no outer wrapper). */
+    val INVENTORY_SCRIPT: String = """
         printf "MHC_HOSTNAME=%s\n" "$(hostname)"
         if [ -r /etc/os-release ]; then
           printf "MHC_OS_NAME=%s\n" "$(grep -m1 "^NAME=" /etc/os-release | cut -d= -f2- | tr -d '"')"
@@ -69,8 +90,15 @@ object VpsInventoryCommands {
         if command -v ufw >/dev/null 2>&1; then printf "MHC_SEC=ufw:%s\n" "$(ufw status 2>/dev/null | head -1)"; fi
         printf "MHC_SEC=unattended-upgrades:%s\n" "$(systemctl is-active unattended-upgrades 2>/dev/null || printf 'unknown')"
         printf "MHC_END\n"
-        '
     """.trimIndent()
+
+    /**
+     * Builds the command to run remotely: a POSIX `sh` heredoc with a quoted delimiter. The quoted
+     * delimiter means the body is never expanded by the login shell, so the script's quotes,
+     * `${'$'}` and backticks survive the SSH `exec` channel byte-for-byte.
+     */
+    fun buildInventoryCommand(): String =
+        "sh <<'MHC_EOF'\n" + INVENTORY_SCRIPT + "\nMHC_EOF"
 
     /**
      * Parses the discovery script output into an [VpsInventory]. Unknown/absent values degrade to

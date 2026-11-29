@@ -3,7 +3,9 @@ package com.mobileharness.code.vps
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume
 import org.junit.Test
+import java.io.File
 
 class VpsInventoryCommandsTest {
     @Test
@@ -78,11 +80,101 @@ class VpsInventoryCommandsTest {
     }
 
     @Test
-    fun buildCommandIsNonEmptyAndMentionsKeyProbes() {
+    fun buildCommandUsesQuotedHeredocToForcePosixSh() {
         val cmd = VpsInventoryCommands.buildInventoryCommand()
         assertTrue(cmd.isNotBlank())
-        assertTrue(cmd.contains("MHC_HOSTNAME"))
-        assertTrue(cmd.contains("MHC_DOCKER_INSTALLED"))
-        assertTrue(cmd.contains("MHC_END"))
+        assertTrue("expected heredoc opener, got: $cmd", cmd.startsWith("sh <<'MHC_EOF'\n"))
+        assertTrue("expected heredoc terminator, got: $cmd", cmd.endsWith("\nMHC_EOF"))
+        // The script body is embedded verbatim between the heredoc markers.
+        assertTrue(cmd.contains(VpsInventoryCommands.INVENTORY_SCRIPT))
+        // The raw script must not itself wrap in another `sh -c` (which caused the breakage).
+        assertFalse(VpsInventoryCommands.INVENTORY_SCRIPT.contains("sh -c"))
+        // The heredoc delimiter is quoted, so the login shell must not expand ${'$'}/backticks.
+        assertTrue(cmd.contains("<<'MHC_EOF'"))
+    }
+
+    @Test
+    fun buildCommandFitsSanitizeLimit() {
+        // SshCommand.sanitize() rejects commands over 4096 chars; the payload must stay under it.
+        assertTrue(VpsInventoryCommands.buildInventoryCommand().length <= 4096)
+    }
+
+    @Test
+    fun scriptMentionsAllKeyProbes() {
+        val script = VpsInventoryCommands.INVENTORY_SCRIPT
+        assertTrue(script.contains("MHC_HOSTNAME"))
+        assertTrue(script.contains("MHC_DOCKER_INSTALLED"))
+        assertTrue(script.contains("MHC_SERVICE"))
+        assertTrue(script.contains("MHC_PORT"))
+        assertTrue(script.contains("MHC_END"))
+    }
+
+    @Test
+    fun scriptHasBalancedQuotes() {
+        val script = VpsInventoryCommands.INVENTORY_SCRIPT
+        assertEquals("single quotes must be balanced", 0, script.count { it == '\'' } % 2)
+        assertEquals("double quotes must be balanced", 0, script.count { it == '"' } % 2)
+    }
+
+    @Test
+    fun scriptHasBalancedControlStructures() {
+        val script = VpsInventoryCommands.INVENTORY_SCRIPT
+        val ifCount = Regex("\\bif\\b").findAll(script).count()
+        val fiCount = Regex("\\bfi\\b").findAll(script).count()
+        val forCount = Regex("\\bfor\\b").findAll(script).count()
+        val doneCount = Regex("\\bdone\\b").findAll(script).count()
+        assertTrue("expected at least one if/fi", ifCount > 0)
+        assertEquals("if/fi must be balanced", ifCount, fiCount)
+        assertEquals("for/done must be balanced", forCount, doneCount)
+    }
+
+    @Test
+    fun rawScriptIsValidPosixSh() {
+        Assume.assumeTrue("POSIX sh unavailable in test env", shAvailable())
+        assertShSyntaxValid(VpsInventoryCommands.INVENTORY_SCRIPT)
+    }
+
+    @Test
+    fun fullCommandIsValidPosixSh() {
+        Assume.assumeTrue("POSIX sh unavailable in test env", shAvailable())
+        assertShSyntaxValid(VpsInventoryCommands.buildInventoryCommand())
+    }
+
+    @Test
+    fun fullCommandExecutesAndEmitsMhcEnd() {
+        Assume.assumeTrue("POSIX sh unavailable in test env", shAvailable())
+        // Run exactly the way sshd does: `login-shell -c "<command>"`. The old `sh -c '...'`
+        // wrapper died here with "Unterminated quoted string"; the quoted heredoc must run to
+        // completion and emit the machine-readable terminator.
+        val process = ProcessBuilder("/bin/sh", "-c", VpsInventoryCommands.buildInventoryCommand())
+            .redirectErrorStream(true)
+            .start()
+        val output = process.inputStream.bufferedReader().readText()
+        val exit = process.waitFor()
+        assertEquals("command exited non-zero: $output", 0, exit)
+        assertTrue("missing MHC_END terminator in output:\n$output", output.contains("MHC_END"))
+        assertTrue("missing MHC_HOSTNAME in output:\n$output", output.contains("MHC_HOSTNAME="))
+        assertTrue("missing docker probe in output:\n$output", output.contains("MHC_DOCKER_INSTALLED="))
+    }
+
+    // --- helpers ---
+
+    private fun shAvailable(): Boolean = runCatching {
+        ProcessBuilder("/bin/sh", "-c", "true").start().waitFor() == 0
+    }.getOrDefault(false)
+
+    private fun assertShSyntaxValid(script: String) {
+        val file = File.createTempFile("mhc-inventory", ".sh")
+        file.writeText(script)
+        try {
+            val process = ProcessBuilder("/bin/sh", "-n", file.absolutePath)
+                .redirectErrorStream(true)
+                .start()
+            val output = process.inputStream.bufferedReader().readText()
+            val exit = process.waitFor()
+            assertEquals("sh -n rejected the script: $output", 0, exit)
+        } finally {
+            file.delete()
+        }
     }
 }
