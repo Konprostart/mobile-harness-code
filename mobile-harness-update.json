@@ -1,11 +1,11 @@
 {
-  "versionCode": 60,
-  "versionName": "1.25.1",
-  "notes": "Mobile Harness Code v1.25.1 — SSH connection fix and profile management. Fixes the 'No such algorithm: X25519' handshake failure on modern OpenSSH servers: sshj resolved curve25519-sha256 (and ssh-ed25519 host keys) through Android's feature-limited platform BC provider, which lacks the X25519 primitives; the full bundled BouncyCastle is now registered before every handshake, and the cryptic failure is translated into an actionable message without leaking secrets. Adds per-server Disconnect (closes tunnel + terminal, keeps the profile and its Keystore-backed credentials), Remove/Delete with confirmation (also cleans secrets, host fingerprint and the VPS dashboard record), and a Clear-history action for the SSH log. TOFU fingerprint verification, SshSecretStore, PermissionController and fail-closed behavior are unchanged. Signed (V2) with the unchanged production certificate.",
+  "versionCode": 61,
+  "versionName": "1.25.2",
+  "notes": "Mobile Harness Code v1.25.2 — SSH card layout fix. The Edit and Delete buttons were at the end of a single non-wrapping row together with three wide text buttons, so on narrow phones the trash (Delete) icon was pushed off the edge of the card and was invisible. Now Edit and Delete sit in the title row (always visible), Delete has a red background so it is unmistakable in light/dark/dynamic themes, and the action buttons (Test connection, Run command, Open terminal, Disconnect) wrap onto additional lines instead of being clipped. Delete still asks for confirmation showing the server name and host:port, and only affects the selected profile (plus its Keystore credentials, host fingerprint, tunnel/terminal and VPS record). The interactive SSH terminal is unchanged. Signed (V2) with the unchanged production certificate.",
   "artifacts": {
     "online": {
-      "url": "https://github.com/Konprostart/mobile-harness-code/releases/download/v1.25.1/mobile-harness-online.apk",
-      "sha256": "7162ed5ad13a263a5af5c231c589ace08e0d127a6c633463da79ebe9f73f5c62",
+      "url": "https://github.com/Konprostart/mobile-harness-code/releases/download/v1.25.2/mobile-harness-online.apk",
+      "sha256": "dcb8858724b2a3b85d4978d15e1734e0a0172253e16f8166af50617767af1052",
       "sizeBytes": 111333721
     }
   }
