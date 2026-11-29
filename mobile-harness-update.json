@@ -1,12 +1,12 @@
 {
-  "versionCode": 59,
-  "versionName": "1.25.0",
-  "notes": "Mobile Harness Code v1.25.0 — End-to-end Multi-VPS AI Administrator. The Sidekick assistant can now administer your Linux VPS servers through conversation: read-only discovery tools (ssh_inventory/read/logs) run immediately, and every mutation flows through vps_submit_plan so you see and approve a concrete plan before anything runs. Approved plans install temporary ALLOW_SESSION grants for exactly the target servers (destructive steps stay hard-blocked by the central permission policy), then clean them up. The VPS Dashboard now shows an expandable per-server detail view, and a controlled ssh_restore tool was added. Secrets remain in the Keystore-backed SshSecretStore; TOFU fingerprint verification and the PermissionController/DestructiveOpClassifier fail-closed guarantees are unchanged. Signed (V2) with the unchanged production certificate.",
+  "versionCode": 60,
+  "versionName": "1.25.1",
+  "notes": "Mobile Harness Code v1.25.1 — SSH connection fix and profile management. Fixes the 'No such algorithm: X25519' handshake failure on modern OpenSSH servers: sshj resolved curve25519-sha256 (and ssh-ed25519 host keys) through Android's feature-limited platform BC provider, which lacks the X25519 primitives; the full bundled BouncyCastle is now registered before every handshake, and the cryptic failure is translated into an actionable message without leaking secrets. Adds per-server Disconnect (closes tunnel + terminal, keeps the profile and its Keystore-backed credentials), Remove/Delete with confirmation (also cleans secrets, host fingerprint and the VPS dashboard record), and a Clear-history action for the SSH log. TOFU fingerprint verification, SshSecretStore, PermissionController and fail-closed behavior are unchanged. Signed (V2) with the unchanged production certificate.",
   "artifacts": {
     "online": {
-      "url": "https://github.com/Konprostart/mobile-harness-code/releases/download/v1.25.0/mobile-harness-online.apk",
-      "sha256": "613f8bb956e550c57c3058c63ac65b368b992ea64d2160c41277bc46da1aae8e",
-      "sizeBytes": 111300953
+      "url": "https://github.com/Konprostart/mobile-harness-code/releases/download/v1.25.1/mobile-harness-online.apk",
+      "sha256": "7162ed5ad13a263a5af5c231c589ace08e0d127a6c633463da79ebe9f73f5c62",
+      "sizeBytes": 111333721
     }
   }
 }
