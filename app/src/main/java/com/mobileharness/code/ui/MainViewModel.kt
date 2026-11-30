@@ -270,15 +270,20 @@ import com.mobileharness.code.orchestration.AgentIds
 import com.mobileharness.code.orchestration.AgentMessage
 import com.mobileharness.code.orchestration.AgentMessageBus
 import com.mobileharness.code.orchestration.AgentProfile
+import com.mobileharness.code.orchestration.AgentProviderResolver
 import com.mobileharness.code.orchestration.DefaultAgentProfiles
 import com.mobileharness.code.orchestration.ExecutionContext
+import com.mobileharness.code.orchestration.OrchestrationResume
 import com.mobileharness.code.orchestration.OrchestrationTask
 import com.mobileharness.code.orchestration.OrchestratorEngine
 import com.mobileharness.code.orchestration.OrchestratorRunner
 import com.mobileharness.code.orchestration.RuntimeBridgeExecutor
+import com.mobileharness.code.orchestration.RuntimeSessionRunner
+import com.mobileharness.code.orchestration.SessionBudgets
 import com.mobileharness.code.orchestration.SidekickExecutor
 import com.mobileharness.code.orchestration.TaskPlanner
 import com.mobileharness.code.orchestration.TaskStatus
+import com.mobileharness.code.orchestration.toAgentExecution
 import com.mobileharness.code.testing.BuildSystem
 import com.mobileharness.code.testing.TestDiscovery
 import com.mobileharness.code.testing.TestHistoryEntry
@@ -976,9 +981,27 @@ data class OrchestrationUiState(
     val tokenOptimization: TokenOptimizationServiceConfig = TokenOptimizationServiceConfig.DEFAULT,
     val taskSpendUsd: Double = 0.0,
     val optimizationNote: String? = null,
+    /**
+     * Interactive tool-approval prompt raised by an orchestrated agent. Deliberately separate from
+     * the chat's `pendingApproval`: orchestration owns its own approval channel so a delegated agent
+     * can never surface a prompt into (or clear a prompt from) the main chat screen.
+     */
+    val pendingApproval: OrchestrationApproval? = null,
+    /** Task currently being executed, so an approval can be attributed to it. */
+    val activeTaskId: String? = null,
+    /** True while the global emergency stop is engaged (all agent execution is refused). */
+    val emergencyStopped: Boolean = false,
 ) {
     val done: Boolean get() = tasks.isNotEmpty() && tasks.all { it.status in setOf(TaskStatus.SUCCEEDED, TaskStatus.FAILED, TaskStatus.CANCELLED) }
 }
+
+/** One interactive tool request raised by an orchestrated agent, awaiting the user's decision. */
+data class OrchestrationApproval(
+    val taskId: String?,
+    val agentId: String,
+    val request: ToolRequest,
+    val requestedAtMillis: Long = System.currentTimeMillis(),
+)
 
 /** Device-control session UI state: command runner, risk label, approval + audit trail. */
 data class DeviceControlUiState(
@@ -1163,6 +1186,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var transportRetryJob: kotlinx.coroutines.Job? = null
     private var autoPromptTickerJob: kotlinx.coroutines.Job? = null
     private var orchestrationJob: kotlinx.coroutines.Job? = null
+    /**
+     * The engine that owns the CURRENT plan. Reusing one instance is what makes the file-lock
+     * registry and the agent message bus live for the whole plan instead of one step; it is replaced
+     * only when a new plan is built, never per step.
+     */
+    private var orchestrationEngine: OrchestratorEngine? = null
+    private var orchestrationEngineKey: String? = null
+    /** Agent/task currently owned by the orchestration (used to stop exactly that bridge). */
+    @Volatile private var orchestrationActiveAgentId: String? = null
+    @Volatile private var orchestrationActiveTaskId: String? = null
+    /** Oneshot waiter for the orchestration approval card. */
+    @Volatile private var orchestrationApprovalWaiter: CompletableDeferred<Boolean>? = null
     private var transportRetryWaiting: Boolean = false
     private var transportRetryingFromSessionId: String? = null
     private val pendingFollowUps = java.util.ArrayDeque<QueuedFollowUp>()
@@ -1291,13 +1326,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             lspServers = preferences.loadLspServers(),
             testingHistory = preferences.loadTestingHistory(),
             orchestration = run {
-                val (goal, tasks) = preferences.loadOrchestrationPlan()
+                val (goal, loadedTasks) = preferences.loadOrchestrationPlan()
+                // A task persisted as RUNNING can never still be running after a restart: nothing
+                // survived to drive it. Reclassify it fail-closed (FAILED + reason) and persist the
+                // corrected plan, otherwise it would stay RUNNING forever and wedge the plan.
+                val tasks = OrchestrationResume.reclassifyInterrupted(loadedTasks)
+                if (OrchestrationResume.hasInterrupted(loadedTasks)) {
+                    runCatching { preferences.saveOrchestrationPlan(goal, tasks) }
+                }
                 OrchestrationUiState(
                     enabled = preferences.orchestratorEnabled,
                     goal = goal,
                     tasks = tasks,
                     tokenOptimization = preferences.tokenOptimizationServiceConfig,
                     taskSpendUsd = preferences.orchestrationTaskSpendUsd,
+                    emergencyStopped = PermissionController.emergencyStop.engaged,
                 )
             },
             interruptedSessions = interruptedSessionsAtStart,
@@ -2239,7 +2282,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Decomposes a goal into a plan and persists it (no agent is launched yet). */
     fun planOrchestration(goal: String) {
-        cancelOrchestrationRun()
+        stopOrchestrationRun()
         val plan = TaskPlanner.decompose(goal)
         if (plan.validationError != null) {
             _state.update {
@@ -2248,7 +2291,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         preferences.saveOrchestrationPlan(goal, plan.tasks)
-        // A new plan starts a fresh per-task spend window.
+        // A new plan starts a fresh per-task spend window and a fresh engine (new locks/bus).
+        orchestrationEngine = null
+        orchestrationEngineKey = null
         preferences.orchestrationTaskSpendUsd = 0.0
         _state.update {
             it.copy(
@@ -2278,7 +2323,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (current.tasks.isEmpty() || current.done) return
         if (orchestrationJob?.isActive == true) return
-        val engine = OrchestratorEngine(current.tasks)
+        if (PermissionController.emergencyStop.engaged) {
+            _state.update {
+                it.copy(
+                    orchestration = it.orchestration.copy(
+                        emergencyStopped = true,
+                        message = "Emergency stop is engaged. Release it before running any agent.",
+                    ),
+                )
+            }
+            return
+        }
+        // One engine per plan: the file-lock registry and the agent message bus must live for the
+        // whole plan, not for a single step (a per-step engine silently dropped both).
+        val engine = engineFor(current.goal, current.tasks)
         val executors = buildOrchestrationExecutors() ?: run {
             _state.update { it.copy(orchestration = it.orchestration.copy(message = "Open a project to run orchestration tasks.")) }
             return
@@ -2297,6 +2355,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             optimization = optimization,
             budgetConfig = budgetConfig,
             spendProvider = spendProvider,
+            onAgentActivity = { taskId, agentId, active ->
+                if (active) {
+                    orchestrationActiveTaskId = taskId
+                    orchestrationActiveAgentId = agentId
+                } else {
+                    orchestrationActiveTaskId = null
+                    orchestrationActiveAgentId = null
+                }
+                _state.update { ui ->
+                    val running = if (active) {
+                        ui.orchestration.runningAgentIds + agentId
+                    } else {
+                        ui.orchestration.runningAgentIds - agentId
+                    }
+                    ui.copy(
+                        orchestration = ui.orchestration.copy(
+                            runningAgentIds = running,
+                            activeTaskId = taskId.takeIf { active },
+                        ),
+                    )
+                }
+            },
         )
         orchestrationJob = viewModelScope.launch {
             _state.update { it.copy(orchestration = it.orchestration.copy(running = true, message = null)) }
@@ -2323,21 +2403,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }.takeIf { it.isNotBlank() }
                 _state.update { ui ->
                     ui.copy(
-                        orchestration = OrchestrationUiState(
-                            enabled = ui.orchestration.enabled,
+                        // copy() (not a fresh OrchestrationUiState) so the approval card, the
+                        // emergency-stop flag and the optimization config survive the step.
+                        orchestration = ui.orchestration.copy(
                             running = false,
                             goal = current.goal,
                             tasks = engine.tasks(),
                             runningAgentIds = engine.snapshot().runningAgentIds,
+                            activeTaskId = null,
+                            pendingApproval = null,
                             message = result.message ?: if (result.done) engine.aggregateResult() else null,
                             lastResult = result.output.takeIf { result.success && it.isNotBlank() },
                             lastError = result.error.takeIf { !result.success && it.isNotBlank() },
-                            tokenOptimization = ui.orchestration.tokenOptimization,
                             taskSpendUsd = newTaskSpend,
                             optimizationNote = note,
                         ),
                     )
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                // Stop/Reset/emergency-stop: propagate so the job really ends, and never report the
+                // cancellation as an agent failure.
+                throw cancelled
             } catch (error: Exception) {
                 _state.update { ui ->
                     ui.copy(
@@ -2352,19 +2438,190 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Cancels any in-flight orchestration step and clears the plan (optimization config is kept). */
+    /**
+     * Resets the plan: stops any in-flight step AND clears the persisted plan + its engine.
+     * This is the "Reset" control — it is only honest because [stopOrchestrationRun] really stops
+     * the agent process first; the UI no longer offers a reset that leaves a CLI running.
+     */
     fun cancelOrchestration() {
-        cancelOrchestrationRun()
+        stopOrchestrationRun()
+        orchestrationEngine = null
+        orchestrationEngineKey = null
         preferences.saveOrchestrationPlan("", emptyList())
         preferences.orchestrationTaskSpendUsd = 0.0
         _state.update {
-            it.copy(orchestration = OrchestrationUiState(enabled = it.orchestration.enabled, tokenOptimization = it.orchestration.tokenOptimization))
+            it.copy(
+                orchestration = OrchestrationUiState(
+                    enabled = it.orchestration.enabled,
+                    tokenOptimization = it.orchestration.tokenOptimization,
+                    emergencyStopped = PermissionController.emergencyStop.engaged,
+                ),
+            )
         }
     }
 
-    private fun cancelOrchestrationRun() {
-        orchestrationJob?.cancel()
+    /**
+     * Stops the current orchestration step but KEEPS the plan, so it can be inspected or continued.
+     * Distinct from [cancelOrchestration] (Reset), which discards the plan.
+     */
+    fun stopOrchestration() {
+        val engine = orchestrationEngine
+        val job = orchestrationJob
+        val wasRunning = job != null
+        stopOrchestrationRun()
+        _state.update { ui ->
+            ui.copy(
+                orchestration = ui.orchestration.copy(
+                    running = false,
+                    runningAgentIds = emptySet(),
+                    pendingApproval = null,
+                    activeTaskId = null,
+                    message = if (wasRunning) {
+                        "Stopped. The running agent session was cancelled."
+                    } else {
+                        ui.orchestration.message
+                    },
+                ),
+            )
+        }
+        if (engine != null) {
+            viewModelScope.launch {
+                // Once the cancelled step has unwound, publish the post-stop plan so an interrupted
+                // task is shown as failed instead of lingering as RUNNING.
+                job?.join()
+                val tasks = engine.tasks()
+                runCatching { preferences.saveOrchestrationPlan(_state.value.orchestration.goal, tasks) }
+                _state.update { ui ->
+                    ui.copy(
+                        orchestration = ui.orchestration.copy(
+                            tasks = tasks,
+                            running = false,
+                            runningAgentIds = emptySet(),
+                            activeTaskId = null,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Cancels the orchestration job, denies any pending approval (fail-closed) and stops exactly the
+     * bridge that the orchestration was using — never an unrelated chat session.
+     */
+    private fun stopOrchestrationRun() {
+        val job = orchestrationJob
         orchestrationJob = null
+        val agentId = orchestrationActiveAgentId
+        orchestrationActiveAgentId = null
+        orchestrationActiveTaskId = null
+        // An unanswered approval must resolve as DENIED, never as an implicit approval.
+        orchestrationApprovalWaiter?.complete(false)
+        orchestrationApprovalWaiter = null
+        job?.cancel()
+        val bridge = agentId?.let(::bridgeFor)
+        if (bridge != null) {
+            viewModelScope.launch {
+                // Let the runner's own finally clean up first, then make certain the child process
+                // is gone even if the bridge needed an explicit stop.
+                job?.join()
+                runCatching { bridge.stopActiveSession() }
+            }
+        }
+    }
+
+    /** The bridge that owns [agentId]; approval/stop decisions must target this, not activeRuntime(). */
+    private fun bridgeFor(agentId: String): com.mobileharness.code.runtime.RuntimeBridge? = when (agentId) {
+        AgentIds.CLAUDE_CODE -> claudeRuntime
+        AgentIds.DEEPSEEK_HARNESS -> dshRuntime
+        AgentIds.ANTIGRAVITY -> antigravityRuntime
+        AgentIds.GOOSE -> gooseRuntime
+        else -> null
+    }
+
+    /**
+     * Returns the plan-scoped engine, creating it only when the plan actually changed. Keeping one
+     * instance is what makes [FileLockRegistry] and [AgentMessageBus] survive across steps.
+     */
+    private fun engineFor(goal: String, tasks: List<OrchestrationTask>): OrchestratorEngine {
+        val key = goal + "\u0000" + tasks.joinToString("|") { it.id }
+        val existing = orchestrationEngine
+        if (existing != null && orchestrationEngineKey == key) return existing
+        return OrchestratorEngine(tasks).also {
+            orchestrationEngine = it
+            orchestrationEngineKey = key
+        }
+    }
+
+    /**
+     * Engages the global emergency stop: blocks every new agent run through
+     * [PermissionController] (which already denies everything while engaged) and really stops the
+     * sessions that are live right now. Purely additive — the chat's own state machine is untouched;
+     * each bridge reports its own terminal event as usual.
+     */
+    fun engageEmergencyStop() {
+        PermissionController.emergencyStop.engage()
+        stopOrchestrationRun()
+        viewModelScope.launch {
+            listOf(claudeRuntime, dshRuntime, antigravityRuntime, gooseRuntime).forEach { bridge ->
+                runCatching { bridge.stopActiveSession() }
+            }
+        }
+        _state.update { ui ->
+            ui.copy(
+                pendingApproval = null,
+                orchestration = ui.orchestration.copy(
+                    running = false,
+                    runningAgentIds = emptySet(),
+                    pendingApproval = null,
+                    activeTaskId = null,
+                    emergencyStopped = true,
+                    message = "Emergency stop engaged. All agents were stopped and new runs are blocked.",
+                ),
+            )
+        }
+    }
+
+    /** Releases the emergency stop so agents may run again. */
+    fun releaseEmergencyStop() {
+        PermissionController.emergencyStop.disengage()
+        _state.update { it.copy(orchestration = it.orchestration.copy(emergencyStopped = false)) }
+    }
+
+    /**
+     * Answers an orchestration tool-approval prompt. The decision is completed to the runner, which
+     * forwards it to the exact bridge that asked — never to [activeRuntime] (that is the chat-selected
+     * agent and could be a different process). No auto-approval path exists here.
+     */
+    fun answerOrchestrationApproval(approved: Boolean) {
+        val waiter = orchestrationApprovalWaiter ?: return
+        waiter.complete(approved)
+    }
+
+    /**
+     * Publishes an orchestration approval prompt and suspends until the user decides. The wait is
+     * bounded by the dedicated approval window; expiry is reported as TIMED_OUT (fail-closed).
+     */
+    private suspend fun awaitOrchestrationApproval(agentId: String, request: ToolRequest): com.mobileharness.code.orchestration.ApprovalOutcome {
+        val waiter = CompletableDeferred<Boolean>()
+        orchestrationApprovalWaiter = waiter
+        val pending = OrchestrationApproval(
+            taskId = orchestrationActiveTaskId,
+            agentId = agentId,
+            request = request,
+        )
+        _state.update { it.copy(orchestration = it.orchestration.copy(pendingApproval = pending)) }
+        val decision = try {
+            withTimeoutOrNull(SessionBudgets.APPROVAL_MILLIS) { waiter.await() }
+        } finally {
+            orchestrationApprovalWaiter = null
+            _state.update { it.copy(orchestration = it.orchestration.copy(pendingApproval = null)) }
+        }
+        return when (decision) {
+            true -> com.mobileharness.code.orchestration.ApprovalOutcome.APPROVED
+            false -> com.mobileharness.code.orchestration.ApprovalOutcome.REJECTED
+            null -> com.mobileharness.code.orchestration.ApprovalOutcome.TIMED_OUT
+        }
     }
 
     private fun persistOrchestration(engine: OrchestratorEngine) {
@@ -2412,32 +2669,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     private fun buildOrchestrationExecutors(): Map<String, AgentExecutor>? {
         val project = _state.value.activeProject ?: _state.value.projects.firstOrNull() ?: return null
-        val provider = _state.value.provider
+        // Resolved per agent, at execution time, from that agent's OWN stored profile
+        // (AppPreferences.loadProvider falls back to the shared profile when an agent has none).
+        // Previously every agent was launched with the single chat-selected profile, which meant the
+        // wrong model/endpoint — and the wrong key reference — for any other agent.
         return mapOf(
             AgentIds.SIDEKICK to SidekickExecutor(ask = { prompt ->
                 sidekickEngine.ask(prompt).text
             }),
             AgentIds.CLAUDE_CODE to RuntimeBridgeExecutor(AgentIds.CLAUDE_CODE) { prompt ->
-                runRuntimeSession(AgentIds.CLAUDE_CODE, claudeRuntime, project, provider, prompt)
+                runRuntimeSession(AgentIds.CLAUDE_CODE, claudeRuntime, project, providerForAgent(AgentIds.CLAUDE_CODE), prompt)
             },
             AgentIds.DEEPSEEK_HARNESS to RuntimeBridgeExecutor(AgentIds.DEEPSEEK_HARNESS) { prompt ->
-                runRuntimeSession(AgentIds.DEEPSEEK_HARNESS, dshRuntime, project, provider, prompt)
+                runRuntimeSession(AgentIds.DEEPSEEK_HARNESS, dshRuntime, project, providerForAgent(AgentIds.DEEPSEEK_HARNESS), prompt)
             },
             AgentIds.ANTIGRAVITY to RuntimeBridgeExecutor(AgentIds.ANTIGRAVITY) { prompt ->
-                runRuntimeSession(AgentIds.ANTIGRAVITY, antigravityRuntime, project, provider, prompt)
+                runRuntimeSession(AgentIds.ANTIGRAVITY, antigravityRuntime, project, providerForAgent(AgentIds.ANTIGRAVITY), prompt)
             },
             AgentIds.GOOSE to RuntimeBridgeExecutor(AgentIds.GOOSE) { prompt ->
-                runRuntimeSession(AgentIds.GOOSE, gooseRuntime, project, provider, prompt)
+                runRuntimeSession(AgentIds.GOOSE, gooseRuntime, project, providerForAgent(AgentIds.GOOSE), prompt)
             },
         )
     }
 
     /**
-     * Runs one real CLI-agent session and returns the normalized result. It launches a collector
-     * for the bridge's event flow before [startSession] begins, then waits for the terminal event
-     * ([RuntimeEvent.SessionCompleted] / [RuntimeEvent.SessionFailed]) and aggregates the streamed
-     * assistant text as the task output. This path does NOT set `isRunning`, so the shared
-     * runtime-event handler only records token/cost usage without mutating the main chat UI.
+     * The provider profile owned by [agentId] (per-agent settings, falling back to the shared profile
+     * when that agent was never configured). Reads preferences only; the chat's selection is not
+     * modified, and the profile carries no secret — just the provider/model and a key reference.
+     */
+    private fun providerForAgent(agentId: String): ProviderProfile =
+        AgentProviderResolver.resolve(
+            agentId = agentId,
+            load = { kind -> preferences.loadProvider(vault, kind) },
+            fallback = _state.value.provider,
+        )
+
+    /**
+     * Runs one real CLI-agent session and returns the normalized result.
+     *
+     * The session mechanics live in the pure, JVM-testable [RuntimeSessionRunner]; this method only
+     * binds the already-resolved project/provider/prompt to the bridge. This path does NOT set
+     * `isRunning`, so the shared runtime-event handler only records token/cost usage without
+     * mutating the main chat UI.
      */
     private suspend fun runRuntimeSession(
         agentId: String,
@@ -2445,38 +2718,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         project: Project,
         provider: ProviderProfile,
         prompt: String,
-    ): AgentExecution = coroutineScope {
-        val text = StringBuilder()
-        val terminal = CompletableDeferred<Pair<Boolean, String?>>()
-        var observedSessionId: String? = null
-        // UNDISPATCHED subscribes to the bridge's SharedFlow synchronously before startSession
-        // begins, so the SessionStarted/AssistantDelta stream cannot race the launch below.
-        val collector = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-            runtime.events.collect { event ->
-                when (event) {
-                    is RuntimeEvent.SessionStarted -> observedSessionId = event.sessionId
-                    is RuntimeEvent.AssistantDelta ->
-                        if (observedSessionId == null || event.sessionId == observedSessionId) text.append(event.text)
-                    is RuntimeEvent.SessionCompleted ->
-                        if (observedSessionId == null || event.sessionId == observedSessionId) terminal.complete(true to null)
-                    is RuntimeEvent.SessionFailed ->
-                        if (observedSessionId == null || event.sessionId == observedSessionId) terminal.complete(false to event.reason)
-                    else -> Unit
-                }
-            }
-        }
-        try {
-            runtime.startSession(project.id, project.slug, project.kind, prompt, emptyList(), provider)
-        } catch (error: Exception) {
-            terminal.complete(false to (error.message ?: "Agent failed"))
-        }
-        val outcome = withTimeoutOrNull(5_000L) { terminal.await() }
-        collector.cancel()
-        when (outcome?.first) {
-            true -> AgentExecution(agentId, true, text.toString().trim())
-            false -> AgentExecution(agentId, false, text.toString().trim(), outcome.second ?: "Agent reported a failure.")
-            null -> AgentExecution(agentId, false, text.toString().trim(), "Agent produced no terminal event.")
-        }
+    ): AgentExecution {
+        val runner = RuntimeSessionRunner(
+            agentId = agentId,
+            budget = SessionBudgets.forAgent(AgentProviderResolver.agentKindFor(agentId)),
+            // Interactive approvals are surfaced to the user and answered on this exact bridge.
+            requestApproval = { request -> awaitOrchestrationApproval(agentId, request) },
+            // The global kill switch is honoured cooperatively inside the run loop.
+            shouldCancel = { PermissionController.emergencyStop.engaged },
+        )
+        val outcome = runner.run(
+            com.mobileharness.code.runtime.BridgeRuntimeSessionHandle(runtime, project, provider, prompt),
+        )
+        return outcome.toAgentExecution(agentId)
     }
 
     // --- MCP servers (Faza 3) --------------------------------------------------------------
@@ -4069,6 +4323,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch { dshRuntime.events.collect(::onRuntimeEvent) }
         viewModelScope.launch { antigravityRuntime.events.collect(::onRuntimeEvent) }
+        // Goose was the only built-in bridge whose event flow had no collector, so its streamed
+        // replies and interactive approval prompts never reached the UI (in chat or orchestration).
+        // Registered exactly once, here, alongside the other three bridges.
+        viewModelScope.launch { gooseRuntime.events.collect(::onRuntimeEvent) }
         viewModelScope.launch {
             antigravityAuthController.state.collect { auth ->
                 _state.update { it.copy(antigravityAuth = auth) }

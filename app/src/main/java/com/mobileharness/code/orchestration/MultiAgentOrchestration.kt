@@ -415,13 +415,22 @@ class OrchestratorEngine(
         return sb.toString().trimEnd()
     }
 
-    fun snapshot(runningAgentIds: Set<String> = emptySet()): OrchestrationSnapshot =
+    /**
+     * Snapshot of the plan. When [runningAgentIds] is omitted the snapshot derives the live set from
+     * the tasks that are actually RUNNING, so callers no longer have to remember to pass it (which
+     * previously left the field permanently empty).
+     */
+    fun snapshot(runningAgentIds: Set<String>? = null): OrchestrationSnapshot =
         OrchestrationSnapshot(
             tasks = tasks(),
             locks = locks.snapshot(),
             conflicts = ConflictDetector.detect(locks.snapshot().map { it.path to it.ownerId }),
-            runningAgentIds = runningAgentIds,
+            runningAgentIds = runningAgentIds ?: runningAgents(),
         )
+
+    /** Agents that currently own a RUNNING task. */
+    fun runningAgents(): Set<String> =
+        tasks.values.filter { it.status == TaskStatus.RUNNING }.mapNotNull { it.assignedAgentId }.toSet()
 
     fun lockRegistry(): FileLockRegistry = locks
 

@@ -68,6 +68,10 @@ fun MultiAgentDashboardScreen(
     onPlanOrchestration: (String) -> Unit,
     onAdvanceOrchestration: () -> Unit,
     onCancelOrchestration: () -> Unit,
+    onStopOrchestration: () -> Unit,
+    onAnswerOrchestrationApproval: (Boolean) -> Unit,
+    onEngageEmergencyStop: () -> Unit,
+    onReleaseEmergencyStop: () -> Unit,
     onSetOrchestratorEnabled: (Boolean) -> Unit,
     onSaveHookRule: (HookRule) -> Unit,
     onDeleteHookRule: (String) -> Unit,
@@ -101,7 +105,18 @@ fun MultiAgentDashboardScreen(
                 }
             }
             when (selectedTab) {
-                0 -> OrchestratorTab(state, onPlanOrchestration, onAdvanceOrchestration, onCancelOrchestration, onSetOrchestratorEnabled, onUpdateTokenOptimization)
+                0 -> OrchestratorTab(
+                    state,
+                    onPlan = onPlanOrchestration,
+                    onAdvance = onAdvanceOrchestration,
+                    onCancel = onCancelOrchestration,
+                    onStop = onStopOrchestration,
+                    onAnswerApproval = onAnswerOrchestrationApproval,
+                    onEngageEmergencyStop = onEngageEmergencyStop,
+                    onReleaseEmergencyStop = onReleaseEmergencyStop,
+                    onSetEnabled = onSetOrchestratorEnabled,
+                    onUpdateTokenOptimization = onUpdateTokenOptimization,
+                )
                 1 -> AgentsTab()
                 2 -> WorkspacesTab(state, onAddWorkspaceGroup, onDeleteWorkspaceGroup, onAddWorkspaceGrant, onDeleteWorkspaceGrant)
                 3 -> LspTab(state, onSaveLspServer, onDeleteLspServer, onToggleLspServer)
@@ -118,6 +133,10 @@ private fun OrchestratorTab(
     onPlan: (String) -> Unit,
     onAdvance: () -> Unit,
     onCancel: () -> Unit,
+    onStop: () -> Unit,
+    onAnswerApproval: (Boolean) -> Unit,
+    onEngageEmergencyStop: () -> Unit,
+    onReleaseEmergencyStop: () -> Unit,
     onSetEnabled: (Boolean) -> Unit,
     onUpdateTokenOptimization: ((TokenOptimizationServiceConfig) -> TokenOptimizationServiceConfig) -> Unit,
 ) {
@@ -166,10 +185,63 @@ private fun OrchestratorTab(
                 Button(onClick = { onPlan(goal) }, enabled = goal.isNotBlank()) { Text("Plan") }
                 OutlinedButton(
                     onClick = onAdvance,
-                    enabled = state.orchestration.enabled && state.orchestration.tasks.isNotEmpty() && !state.orchestration.done && !state.orchestration.running,
+                    enabled = state.orchestration.enabled && state.orchestration.tasks.isNotEmpty() && !state.orchestration.done && !state.orchestration.running && !state.orchestration.emergencyStopped,
                 ) { Text(if (state.orchestration.running) "Running…" else "Run next step") }
+                // Stop keeps the plan; Reset discards it. Both really stop the running agent first.
+                OutlinedButton(
+                    onClick = onStop,
+                    enabled = state.orchestration.running || state.orchestration.pendingApproval != null,
+                ) { Text("Stop") }
                 TextButton(onClick = onCancel) { Text("Reset") }
             }
+        }
+        item {
+            // Emergency stop: the existing global kill switch, now reachable from the UI. While it is
+            // engaged PermissionController denies every request and no agent may be started.
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Emergency stop", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (state.orchestration.emergencyStopped) {
+                            "ENGAGED — all agents are stopped and every new run is blocked. Release to continue."
+                        } else {
+                            "Stops every running agent immediately and blocks new runs until released."
+                        },
+                        fontSize = 12.sp,
+                        color = if (state.orchestration.emergencyStopped) statusColor(TaskStatus.FAILED) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (state.orchestration.emergencyStopped) {
+                        Button(onClick = onReleaseEmergencyStop) { Text("Release emergency stop") }
+                    } else {
+                        OutlinedButton(onClick = onEngageEmergencyStop) { Text("Engage emergency stop") }
+                    }
+                }
+            }
+        }
+        state.orchestration.pendingApproval?.let { approval ->
+            item {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Approval required", fontWeight = FontWeight.SemiBold)
+                        Text("Agent: ${approval.agentId}", fontSize = 12.sp)
+                        approval.taskId?.let { Text("Task: $it", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        Text(approval.request.toolName, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        Text(approval.request.explanation, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        approval.request.commandPreview?.let {
+                            Text(it, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                        }
+                        Text("Risk: ${approval.request.risk.name}", fontSize = 11.sp, color = statusColor(TaskStatus.FAILED))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { onAnswerApproval(true) }) { Text("Approve") }
+                            OutlinedButton(onClick = { onAnswerApproval(false) }) { Text("Reject") }
+                        }
+                        Text("No answer within the approval window counts as a rejection.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+        if (state.orchestration.runningAgentIds.isNotEmpty()) {
+            item { Text("Running: ${state.orchestration.runningAgentIds.joinToString()}", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary) }
         }
         state.orchestration.message?.let { item { Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary) } }
         state.orchestration.lastError?.let { item { Text("Last error: $it", fontSize = 12.sp, color = statusColor(TaskStatus.FAILED)) } }

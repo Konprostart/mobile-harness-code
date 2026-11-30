@@ -96,6 +96,11 @@ class OrchestratorRunner(
     private val optimization: TokenOptimizationService? = null,
     private val budgetConfig: BudgetConfig = BudgetConfig.DEFAULT,
     private val spendProvider: (() -> SpendSnapshot)? = null,
+    /**
+     * Reports which agent currently owns the executing task, so the UI can show live activity
+     * instead of an always-empty set. Optional: when null (the default) behaviour is unchanged.
+     */
+    private val onAgentActivity: ((taskId: String, agentId: String, active: Boolean) -> Unit)? = null,
 ) {
     data class StepResult(
         val executedTaskId: String? = null,
@@ -136,7 +141,25 @@ class OrchestratorRunner(
         val assignment = assignments.first()
         val task = ready.firstOrNull { it.id == assignment.taskId } ?: return StepResult(message = "Task vanished.", madeProgress = false)
         engine.advance(listOf(task), listOf(assignment))
+        onAgentActivity?.invoke(task.id, assignment.agentId, true)
+        try {
+            return runAssignedTask(task, assignment, unassigned, context)
+        } finally {
+            onAgentActivity?.invoke(task.id, assignment.agentId, false)
+            // A cancelled step must not leave the task RUNNING forever; anything that finished
+            // normally already has a terminal status by now.
+            if (engine.task(task.id)?.status == TaskStatus.RUNNING) {
+                engine.failTask(task.id, "The step was cancelled before the agent reported a result.")
+            }
+        }
+    }
 
+    private suspend fun runAssignedTask(
+        task: OrchestrationTask,
+        assignment: AgentAssignment.Assignment,
+        unassigned: List<OrchestrationTask>,
+        context: ExecutionContext,
+    ): StepResult {
         // Optional budget gate: when the central token optimization service is enabled with budget
         // gating, refuse to launch the step once a configured limit (global/per-agent/per-task) is
         // reached. This is fail-safe: without the opt-in it never blocks. Only new steps are gated;
