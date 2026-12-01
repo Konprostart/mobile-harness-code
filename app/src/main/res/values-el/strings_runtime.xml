@@ -102,6 +102,8 @@
     <string name="rt_agy_completing">Ολοκλήρωση σύνδεσης Google…</string>
     <string name="rt_agy_checking_sign_in">Έλεγχος ότι το Antigravity μπορεί να χρησιμοποιήσει τον λογαριασμό σας Google…</string>
     <string name="rt_agy_sign_in_not_kept">Η σύνδεση Google ολοκληρώθηκε, αλλά το Antigravity δεν τη διατήρησε. Συνδεθείτε ξανά.</string>
+    <string name="rt_agy_selecting_license">Γίνεται επιλογή της άδειας Google AI…</string>
+    <string name="rt_agy_account_ineligible">Η Google αναφέρει ότι αυτός ο λογαριασμός δεν μπορεί ακόμη να χρησιμοποιήσει το Antigravity CLI: %1$s</string>
     <string name="rt_agy_signing_out">Αποσύνδεση από το Antigravity…</string>
     <string name="rt_agy_remove_credential_failed">Δεν ήταν δυνατή η αφαίρεση των επίσημων διαπιστευτηρίων του Antigravity. Ο λογαριασμός σας παραμένει συνδεδεμένος.</string>
     <string name="rt_agy_logout_incomplete">Η αποσύνδεση από το Antigravity δεν ολοκληρώθηκε.</string>

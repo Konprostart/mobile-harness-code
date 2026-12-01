@@ -90,6 +90,20 @@ class AppPreferences(private val context: Context) {
         get() = preferences.getString("agent_antigravity_effort", "high") ?: "high"
         set(value) { preferences.edit().putString("agent_antigravity_effort", value).apply() }
 
+    /**
+     * Models the signed-in account offered on the last `agy models` run, in agy's order.
+     * Cached so the picker is populated immediately after a restart, and cleared whenever
+     * the account or the installed CLI changes, because either can change the list.
+     */
+    var antigravityModels: List<String>
+        get() = preferences.getString("agent_antigravity_models", "").orEmpty()
+            .split('\n').map(String::trim).filter(String::isNotEmpty)
+        set(value) { preferences.edit().putString("agent_antigravity_models", value.joinToString("\n")).apply() }
+
+    var antigravityModelsRefreshedMillis: Long
+        get() = preferences.getLong("agent_antigravity_models_refreshed", 0L)
+        set(value) { preferences.edit().putLong("agent_antigravity_models_refreshed", value).apply() }
+
     var antigravitySignedIn: Boolean
         get() = preferences.getBoolean("agent_antigravity_signed_in", false)
         set(value) { preferences.edit().putBoolean("agent_antigravity_signed_in", value).apply() }

@@ -48,6 +48,7 @@
     <string name="md_reason_antigravity_time_limit">Antigravity достиг 60-минутного лимита задачи. Ваши файлы сохранены.</string>
     <string name="md_reason_antigravity_model_unavailable">Выбранная модель Antigravity недоступна. Обновите список моделей в Настройках.</string>
     <string name="md_reason_antigravity_failed">Antigravity не удалось выполнить задачу.</string>
+    <string name="md_reason_antigravity_ineligible">Google сообщает, что этот аккаунт пока не может использовать Antigravity CLI. Проверьте план Google AI аккаунта или войдите с другим аккаунтом.</string>
     <string name="md_reason_antigravity_cli_missing_short">Antigravity CLI не установлен.</string>
     <string name="md_reason_dsh_stopped_before_prompt">DeepSeek Harness остановился до обработки запроса</string>
     <string name="md_reason_dsh_no_key">API-ключ не был передан в DeepSeek Harness. Сохраните ключ провайдера заново в Настройках.</string>

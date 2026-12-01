@@ -48,6 +48,7 @@
     <string name="md_reason_antigravity_time_limit">Antigravity 60 मिनट की टास्क सीमा तक पहुंच गया। आपकी फ़ाइलें रखी गई हैं।</string>
     <string name="md_reason_antigravity_model_unavailable">चयनित Antigravity मॉडल उपलब्ध नहीं है। सेटिंग्स में मॉडल रीफ़्रेश करें।</string>
     <string name="md_reason_antigravity_failed">Antigravity टास्क पूरा नहीं कर सका।</string>
+    <string name="md_reason_antigravity_ineligible">Google के अनुसार यह खाता अभी Antigravity CLI का उपयोग नहीं कर सकता। खाते का Google AI प्लान जाँचें या किसी दूसरे खाते से साइन इन करें।</string>
     <string name="md_reason_antigravity_cli_missing_short">Antigravity CLI इंस्टॉल नहीं है।</string>
     <string name="md_reason_dsh_stopped_before_prompt">DeepSeek Harness प्रॉम्प्ट प्रोसेस करने से पहले रुक गया</string>
     <string name="md_reason_dsh_no_key">DeepSeek Harness तक कोई API कुंजी नहीं पहुंची। सेटिंग्स में प्रदाता कुंजी फिर से सहेजें।</string>

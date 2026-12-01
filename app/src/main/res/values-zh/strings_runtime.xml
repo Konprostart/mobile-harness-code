@@ -102,6 +102,8 @@
     <string name="rt_agy_completing">正在完成 Google 登录…</string>
     <string name="rt_agy_checking_sign_in">正在确认 Antigravity 能使用你的 Google 账号…</string>
     <string name="rt_agy_sign_in_not_kept">Google 登录已完成，但 Antigravity 没有保存登录状态。请重新登录。</string>
+    <string name="rt_agy_selecting_license">正在选择你的 Google AI 许可…</string>
+    <string name="rt_agy_account_ineligible">Google 表示此账号尚不能使用 Antigravity CLI：%1$s</string>
     <string name="rt_agy_signing_out">正在退出 Antigravity…</string>
     <string name="rt_agy_remove_credential_failed">无法移除官方 Antigravity 凭据。你的帐号仍处于连接状态。</string>
     <string name="rt_agy_logout_incomplete">Antigravity 退出未完成。</string>

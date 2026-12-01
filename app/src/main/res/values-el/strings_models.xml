@@ -48,6 +48,7 @@
     <string name="md_reason_antigravity_time_limit">Το Antigravity έφτασε το όριο εργασίας των 60 λεπτών. Τα αρχεία σας διατηρήθηκαν.</string>
     <string name="md_reason_antigravity_model_unavailable">Το επιλεγμένο μοντέλο Antigravity δεν είναι διαθέσιμο. Ανανεώστε τα μοντέλα στις Ρυθμίσεις.</string>
     <string name="md_reason_antigravity_failed">Το Antigravity δεν μπόρεσε να ολοκληρώσει την εργασία.</string>
+    <string name="md_reason_antigravity_ineligible">Η Google αναφέρει ότι αυτός ο λογαριασμός δεν μπορεί ακόμη να χρησιμοποιήσει το Antigravity CLI. Ελέγξτε το πρόγραμμα Google AI του λογαριασμού ή συνδεθείτε με άλλον λογαριασμό.</string>
     <string name="md_reason_antigravity_cli_missing_short">Το Antigravity CLI δεν είναι εγκατεστημένο.</string>
     <string name="md_reason_dsh_stopped_before_prompt">Το DeepSeek Harness σταμάτησε πριν επεξεργαστεί το αίτημα</string>
     <string name="md_reason_dsh_no_key">Κανένα κλειδί API δεν έφτασε στο DeepSeek Harness. Αποθηκεύστε ξανά το κλειδί του παρόχου στις Ρυθμίσεις.</string>

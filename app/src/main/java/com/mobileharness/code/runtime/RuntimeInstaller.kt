@@ -20,6 +20,8 @@ import java.security.MessageDigest
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlin.coroutines.coroutineContext
 import com.mobileharness.code.model.DevStack
@@ -61,6 +63,27 @@ private data class RuntimeBundle(
     val compressedBytes: Long,
 )
 
+/**
+ * True when an installed Antigravity CLI is older than the release this app supports.
+ *
+ * Older builds loop on the Google sign-in screen: agy's license picker lists "Google AI
+ * Pro" and was mistaken for a finished sign-in, so the token was saved without its license
+ * tier and every task afterwards failed with "authentication required".
+ */
+internal fun isBelowAntigravityMinimum(version: String): Boolean =
+    isVersionNewer(RuntimeInstaller.AGY_MINIMUM_VERSION, version)
+
+internal fun isVersionNewer(candidate: String, current: String): Boolean {
+    fun parts(value: String) = Regex("\\d+").findAll(value).map { it.value.toIntOrNull() ?: 0 }.toList()
+    val left = parts(candidate)
+    val right = parts(current)
+    repeat(maxOf(left.size, right.size)) { index ->
+        val comparison = (left.getOrElse(index) { 0 }).compareTo(right.getOrElse(index) { 0 })
+        if (comparison != 0) return comparison > 0
+    }
+    return candidate != current && !candidate.contains("alpha", true) && !candidate.contains("rc", true)
+}
+
 class RuntimeInstaller(private val context: Context) {
     private val runtimeDir = File(context.filesDir, "runtime")
     private val rootfs = File(runtimeDir, "ubuntu")
@@ -76,6 +99,8 @@ class RuntimeInstaller(private val context: Context) {
     private val devStacksFile = File(rootfs, ".pocket-dev-stacks.json")
     private val dshMarker = File(rootfs, ".pocket-dsh-version")
     private val agyMarker = File(rootfs, ".pocket-agy-version")
+    /** Serialises Antigravity upgrades so two update paths cannot stage the same binary. */
+    private val agyInstallMutex = Mutex()
     private val gooseMarker = File(rootfs, ".pocket-goose-version")
     private val githubCliMarker = File(rootfs, ".pocket-github-cli-version")
     private val denoMarker = File(rootfs, ".pocket-deno-version")
@@ -400,10 +425,15 @@ class RuntimeInstaller(private val context: Context) {
                 }
             }
             installed[com.mobileharness.code.model.AgentKind.ANTIGRAVITY]?.let { current ->
-                runCatching { fetchAgyManifest().getString("version") }.getOrNull()
-                    ?.takeIf { isVersionNewer(it, current) }?.let { latest ->
-                        put(com.mobileharness.code.model.AgentKind.ANTIGRAVITY, AgentUpdateInfo(current, latest))
-                    }
+                // Never advertise a release below the supported minimum: anything older
+                // loops on the Google sign-in screen. Fall back to the pinned release when
+                // the live manifest is unreachable or still serves an older build.
+                val latest = runCatching { fetchAgyManifest().getString("version") }.getOrNull()
+                    ?.takeIf { it.matches(AGY_VERSION_PATTERN) && !isBelowAntigravityMinimum(it) }
+                    ?: AGY_MINIMUM_VERSION
+                latest.takeIf { isVersionNewer(it, current) }?.let { latest ->
+                    put(com.mobileharness.code.model.AgentKind.ANTIGRAVITY, AgentUpdateInfo(current, latest))
+                }
             }
             installed[com.mobileharness.code.model.AgentKind.GOOSE]?.let { current ->
                 runCatching { fetchGooseManifest().getString("version") }.getOrNull()
@@ -456,40 +486,95 @@ class RuntimeInstaller(private val context: Context) {
         claudeMarker.writeText(latest)
     }
 
+    /**
+     * True when the installed Antigravity CLI is older than [AGY_MINIMUM_VERSION] and must be
+     * upgraded before it can hold a usable Google sign-in. Surfaced by the UI independently of
+     * the online update check, so an offline install is never left on a build that cannot sign in.
+     */
+    internal fun requiredAntigravityUpdate(): AgentUpdateInfo? {
+        if (!isAgentInstalled(com.mobileharness.code.model.AgentKind.ANTIGRAVITY)) return null
+        return agyVersion.takeIf(::isBelowAntigravityMinimum)
+            ?.let { AgentUpdateInfo(it, AGY_MINIMUM_VERSION) }
+    }
+
     private suspend fun updateAgy(
         runtime: InstalledRuntime,
         expectedVersion: String,
         onProgress: suspend (RuntimeInstallProgress) -> Unit,
+    ) = agyInstallMutex.withLock {
+        // Another path may already have installed this version, or a newer one.
+        val current = agyVersion
+        if (File(rootfs, AGY_GUEST_PATH.removePrefix("/")).canExecute() &&
+            (current == expectedVersion || isVersionNewer(current, expectedVersion))
+        ) return@withLock
+        if (expectedVersion == AGY_MINIMUM_VERSION) {
+            // Pinned: the live manifest may still serve an older or a newer build.
+            installAgyRelease(runtime.proot, AGY_MINIMUM_VERSION, AGY_RELEASE_URL, AGY_RELEASE_SHA512, onProgress)
+        } else {
+            val manifest = fetchAgyManifest()
+            val latest = manifest.getString("version")
+            check(latest == expectedVersion && !isBelowAntigravityMinimum(latest)) {
+                str(R.string.rt_install_newer_release, "Antigravity")
+            }
+            installAgyRelease(runtime.proot, latest, manifest.getString("url"), manifest.getString("sha512"), onProgress)
+        }
+    }
+
+    private suspend fun installAgyRelease(
+        proot: File,
+        version: String,
+        url: String,
+        sha512: String,
+        onProgress: suspend (RuntimeInstallProgress) -> Unit,
     ) {
-        val manifest = fetchAgyManifest()
-        val latest = manifest.getString("version")
-        check(latest == expectedVersion) { str(R.string.rt_install_newer_release, "Antigravity") }
-        val downloaded = File(downloads, "antigravity-$latest-linux-arm64.tar.gz")
-        val agyDownloadLabel = str(R.string.rt_install_downloading_version, "Antigravity CLI", latest)
-        downloadVerified(manifest.getString("url"), downloaded, manifest.getString("sha512"), algorithm = "SHA-512") { bytes, total ->
+        require(version.matches(AGY_VERSION_PATTERN)) { "Unexpected Antigravity version" }
+        val downloaded = File(downloads, "antigravity-$version-linux-arm64.tar.gz")
+        val agyDownloadLabel = str(R.string.rt_install_downloading_version, "Antigravity CLI", version)
+        downloadVerified(
+            url,
+            downloaded,
+            sha512,
+            algorithm = "SHA-512",
+            // The pinned release also has a known size, which catches a truncated body early.
+            expectedBytes = AGY_RELEASE_BYTES.takeIf { version == AGY_MINIMUM_VERSION },
+        ) { bytes, total ->
             val ratio = if (total > 0L) bytes.toFloat() / total else 0f
             onProgress(RuntimeInstallProgress(agyDownloadLabel, ratio * 0.9f, bytes, total.takeIf { it > 0L }, event = RuntimeInstallEvent.DOWNLOAD))
         }
         val destination = File(rootfs, AGY_GUEST_PATH.removePrefix("/"))
-        var found = false
-        TarArchiveInputStream(GzipCompressorInputStream(BufferedInputStream(downloaded.inputStream()))).use { archive ->
-            var entry = archive.nextEntry
-            while (entry != null) {
-                if (entry.isFile && entry.name.removePrefix("./") == "antigravity") {
-                    val staged = File(destination.parentFile, ".agy-$latest.installing")
-                    FileOutputStream(staged).use { archive.copyTo(it) }
-                    Os.chmod(staged.absolutePath, 0b111101101)
-                    Os.rename(staged.absolutePath, destination.absolutePath)
-                    found = true
-                    break
+        destination.parentFile?.mkdirs()
+        val staged = File(destination.parentFile, ".agy-$version.installing")
+        val stagedMarker = File(agyMarker.parentFile, ".pocket-agy-version.installing")
+        try {
+            var found = false
+            TarArchiveInputStream(GzipCompressorInputStream(BufferedInputStream(downloaded.inputStream()))).use { archive ->
+                var entry = archive.nextEntry
+                while (entry != null) {
+                    if (entry.isFile && entry.name.removePrefix("./") == "antigravity") {
+                        FileOutputStream(staged).use { archive.copyTo(it) }
+                        found = true
+                        break
+                    }
+                    entry = archive.nextEntry
                 }
-                entry = archive.nextEntry
             }
+            check(found) { "Antigravity update archive is incomplete" }
+            Os.chmod(staged.absolutePath, 0b111101101)
+            // Prove the staged binary is the requested release before it replaces a working one.
+            val verifyLabel = str(R.string.rt_install_update_verify_failed, "Antigravity CLI")
+            val stagedGuestPath = "${AGY_GUEST_PATH.substringBeforeLast('/')}/${staged.name}"
+            val reported = verifyGuest(proot, "$stagedGuestPath --version", verifyLabel)
+            check(reported.lineSequence().any { it.trim() == version }) { verifyLabel }
+            coroutineContext.ensureActive()
+            // Swap binary and marker together so a crash cannot leave a mismatched pair.
+            stagedMarker.writeText(version)
+            Os.rename(staged.absolutePath, destination.absolutePath)
+            Os.rename(stagedMarker.absolutePath, agyMarker.absolutePath)
+        } finally {
+            staged.delete()
+            stagedMarker.delete()
+            if (downloaded.exists()) downloaded.delete()
         }
-        downloaded.delete()
-        check(found) { "Antigravity update archive is incomplete" }
-        verifyGuest(runtime.proot, "$AGY_GUEST_PATH --version", str(R.string.rt_install_update_verify_failed, "Antigravity CLI"))
-        agyMarker.writeText(latest)
     }
 
     private suspend fun updateGoose(
@@ -608,17 +693,6 @@ class RuntimeInstaller(private val context: Context) {
         return JSONObject().put("version", version).put("url", url).put("sha256", sha256)
     }
 
-    private fun isVersionNewer(candidate: String, current: String): Boolean {
-        fun parts(value: String) = Regex("\\d+").findAll(value).map { it.value.toIntOrNull() ?: 0 }.toList()
-        val left = parts(candidate)
-        val right = parts(current)
-        repeat(maxOf(left.size, right.size)) { index ->
-            val comparison = (left.getOrElse(index) { 0 }).compareTo(right.getOrElse(index) { 0 })
-            if (comparison != 0) return comparison > 0
-        }
-        return candidate != current && !candidate.contains("alpha", true) && !candidate.contains("rc", true)
-    }
-
     /**
      * Older Core bundles stored Claude Code and its version in Core-owned markers.
      * Preserve that verified installation when upgrading the app, while all fresh
@@ -668,14 +742,16 @@ class RuntimeInstaller(private val context: Context) {
         if (isAgentInstalled(com.mobileharness.code.model.AgentKind.ANTIGRAVITY)) return
         installRuntimeOverlay(
             bundle = AGY_BUNDLE,
-            message = str(R.string.rt_install_installing_version, "Antigravity CLI", AGY_VERSION),
+            message = str(R.string.rt_install_installing_version, "Antigravity CLI", AGY_BUNDLED_VERSION),
             from = fraction,
             to = 0.995f,
             onProgress = onProgress,
             forceEmbedded = true,
         )
         verifyGuest(proot, "$AGY_GUEST_PATH --version", str(R.string.rt_install_verify_failed, "Antigravity CLI"))
-        agyMarker.writeText(AGY_VERSION)
+        // The marker records what the offline bundle actually contains, so checkAgentUpdates
+        // offers the pinned upgrade instead of hiding it behind a newer-looking number.
+        agyMarker.writeText(AGY_BUNDLED_VERSION)
         require(isAgentInstalled(com.mobileharness.code.model.AgentKind.ANTIGRAVITY)) {
             "Antigravity CLI installation is incomplete"
         }
@@ -1731,7 +1807,8 @@ class RuntimeInstaller(private val context: Context) {
         .filter { it == '\t' || it.code >= 32 }
         .take(MAX_TERMINAL_LINE)
 
-    private suspend fun verifyGuest(proot: File, command: String, failureMessage: String) {
+    /** Runs a guest command, failing with [failureMessage] on a non-zero exit, and returns its output. */
+    private suspend fun verifyGuest(proot: File, command: String, failureMessage: String): String {
         val verify = process(
             proot = proot,
             rootfs = rootfs,
@@ -1748,6 +1825,7 @@ class RuntimeInstaller(private val context: Context) {
             .orEmpty()
             .trim()
         check(exit == 0) { actionableProcessError(output, failureMessage) }
+        return output
     }
 
     /**
@@ -2254,9 +2332,20 @@ fi
         const val AGY_GUEST_PATH = "/root/.local/bin/agy"
         const val GITHUB_CLI_GUEST_PATH = "/root/.local/bin/gh"
         const val GOOSE_GUEST_PATH = "/root/.local/bin/goose"
-        private const val AGY_VERSION = "1.1.27"
-        private const val AGY_RELEASE_URL = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.1.27-5211191891591168/linux-arm/cli_linux_arm64.tar.gz"
-        private const val AGY_RELEASE_SHA512 = "ed45f6930785aa4b42f14e07ace1c9d91a94fb76e760f54acbd7d3d3951e1f957fd456a0dae2a3124dd9a3b689bf7afb7c9303a3e4ba95037fc10063424d9bf9"
+        /**
+         * The version shipped inside the offline bundle (see [AGY_BUNDLE]). Offline installs
+         * still work and land here; the update check then offers [AGY_MINIMUM_VERSION].
+         */
+        internal const val AGY_BUNDLED_VERSION = "1.1.27"
+        /**
+         * Release this build requires. Anything older signs in with an incomplete token
+         * (see [isBelowAntigravityMinimum]) and is offered this upgrade.
+         */
+        internal const val AGY_MINIMUM_VERSION = "1.5.20"
+        private const val AGY_RELEASE_URL = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.20-6722198040346624/linux-arm/cli_linux_arm64.tar.gz"
+        private const val AGY_RELEASE_SHA512 = "03b1ead36217ab57eb10ab7ddeb2957133da12011b8b579786419a35c51a94757a66240af2cbd0e6de20a29020f9c8447d46baf8e812330f3f351e247f3755df"
+        private const val AGY_RELEASE_BYTES = 94_461_381L
+        private val AGY_VERSION_PATTERN = Regex("[0-9]+[.][0-9]+[.][0-9]+")
         private const val GITHUB_CLI_VERSION = "2.100.0"
         private const val GITHUB_CLI_RELEASE_URL = "https://github.com/cli/cli/releases/download/v2.100.0/gh_2.100.0_linux_arm64.tar.gz"
         private const val GITHUB_CLI_RELEASE_SHA256 = "ea4e7a581a32ccad6cc7923cb1576ac5859ba4b9a16ab22eb8f8a96e78e2e961"

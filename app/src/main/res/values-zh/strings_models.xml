@@ -48,6 +48,7 @@
     <string name="md_reason_antigravity_time_limit">Antigravity 已达到 60 分钟的任务上限。你的文件已保留。</string>
     <string name="md_reason_antigravity_model_unavailable">所选的 Antigravity 模型不可用。请在设置中刷新模型。</string>
     <string name="md_reason_antigravity_failed">Antigravity 无法完成任务。</string>
+    <string name="md_reason_antigravity_ineligible">Google 表示此账号尚不能使用 Antigravity CLI。请检查该账号的 Google AI 方案，或改用其他账号登录。</string>
     <string name="md_reason_antigravity_cli_missing_short">Antigravity CLI 未安装。</string>
     <string name="md_reason_dsh_stopped_before_prompt">DeepSeek Harness 在处理提示前已停止</string>
     <string name="md_reason_dsh_no_key">没有 API 密钥传递到 DeepSeek Harness。请在设置中重新保存服务商密钥。</string>

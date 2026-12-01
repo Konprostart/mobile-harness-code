@@ -184,6 +184,7 @@ import com.mobileharness.code.runtime.AntigravityAuthController
 import com.mobileharness.code.runtime.AntigravityAuthState
 import com.mobileharness.code.runtime.AntigravityAuthStatus
 import com.mobileharness.code.runtime.AntigravityRuntimeBridge
+import com.mobileharness.code.runtime.ANTIGRAVITY_SIGN_IN_MESSAGE
 import com.mobileharness.code.runtime.NativeSpawnProcess
 import com.mobileharness.code.runtime.RuntimeInstallProgress
 import com.mobileharness.code.runtime.RuntimeInstaller
@@ -1277,6 +1278,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ),
             antigravityModel = preferences.antigravityModel,
             antigravityEffort = preferences.antigravityEffort,
+            // Cached list so the picker is usable immediately after a restart.
+            antigravityModels = preferences.antigravityModels,
             themeMode = runCatching { com.mobileharness.code.ui.theme.AppThemeMode.valueOf(preferences.themeMode.uppercase()) }
                 .getOrDefault(com.mobileharness.code.ui.theme.AppThemeMode.DARK),
             dynamicColorEnabled = preferences.dynamicColorEnabled,
@@ -4603,8 +4606,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Registered exactly once, here, alongside the other three bridges.
         viewModelScope.launch { gooseRuntime.events.collect(::onRuntimeEvent) }
         viewModelScope.launch {
+            // A model list belongs to one signed-in account, so remember whose it is and drop
+            // it when that account goes away or changes. Otherwise a stale list from a previous
+            // Google account stays selectable and every task fails on an unknown model.
+            var previousAccount = preferences.antigravityAccountEmail.takeIf(String::isNotBlank)
+            var previousStatus: AntigravityAuthStatus? = null
             antigravityAuthController.state.collect { auth ->
+                val account = auth.accountEmail?.takeIf { it.isNotBlank() }
+                val accountChanged = account != null && previousAccount != null && account != previousAccount
+                if (auth.status == AntigravityAuthStatus.SIGNED_OUT || accountChanged) {
+                    clearAntigravityModelCache()
+                }
+                val justSignedIn = auth.status == AntigravityAuthStatus.SIGNED_IN &&
+                    previousStatus != AntigravityAuthStatus.SIGNED_IN
+                if (account != null) previousAccount = account
+                previousStatus = auth.status
                 _state.update { it.copy(antigravityAuth = auth) }
+                // Populate the picker for the account that just connected.
+                if (justSignedIn && _state.value.antigravityModels.isEmpty()) {
+                    refreshAntigravityModels(quiet = true)
+                }
                 auth.authorizationUrl?.takeIf { it != lastOpenedAntigravityAuthUrl }?.let { url ->
                     lastOpenedAntigravityAuthUrl = url
                     runCatching {
@@ -6843,6 +6864,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     startupProgress = 1f,
                     installedDevStacks = installer.installedStacks(),
                     installedAgentVersions = installer.installedAgentVersions(),
+                    agentUpdates = requiredAgentUpdates(),
                     denoEnabled = installer.isDenoEnabled(),
                     denoVersion = installer.denoInstalledVersion(),
                 )
@@ -7085,6 +7107,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _state.update { current ->
                 current.copy(
                     installedAgentVersions = installer.installedAgentVersions(),
+                    agentUpdates = requiredAgentUpdates(),
                     agentInstalling = null,
                     agentProgress = 0f,
                     agentDownloadedBytes = null,
@@ -7099,6 +7122,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Updates that this build requires regardless of what the network says. Antigravity CLI
+     * builds below the supported minimum cannot keep a usable Google sign-in, so they are
+     * offered even when the release manifest is unreachable (offline installs included).
+     */
+    private fun requiredAgentUpdates(): Map<AgentKind, AgentUpdateInfo> =
+        runCatching { installer.requiredAntigravityUpdate() }.getOrNull()
+            ?.let { mapOf(AgentKind.ANTIGRAVITY to it) }
+            .orEmpty()
+
     fun checkAgentUpdates() {
         if (_state.value.agentUpdatesChecking || _state.value.agentUpdating != null || _state.value.isRunning) return
         _state.update { it.copy(agentUpdatesChecking = true, agentUpdateMessage = str(R.string.vm_checking_agent_releases)) }
@@ -7106,7 +7139,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val result = withContext(Dispatchers.IO) { runCatching { installer.checkAgentUpdates() } }
             _state.update {
                 it.copy(
-                    agentUpdates = result.getOrDefault(emptyMap()),
+                    // Keep required upgrades visible even if the release check missed them.
+                    agentUpdates = result.getOrDefault(emptyMap()) + requiredAgentUpdates(),
                     agentUpdatesChecking = false,
                     agentUpdateMessage = result.fold(
                         onSuccess = { updates -> if (updates.isEmpty()) str(R.string.vm_agents_up_to_date) else plural(R.plurals.vm_agent_updates_available, updates.size, updates.size) },
@@ -7162,7 +7196,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _state.update { current ->
                 current.copy(
                     installedAgentVersions = installer.installedAgentVersions(),
-                    agentUpdates = if (result.isSuccess) current.agentUpdates - kind else current.agentUpdates,
+                    agentUpdates = (if (result.isSuccess) current.agentUpdates - kind else current.agentUpdates) +
+                        requiredAgentUpdates(),
                     agentUpdating = null,
                     agentUpdateMessage = result.fold(
                         onSuccess = { str(R.string.vm_agent_updated_to, kind.localizedTitle(getApplication()), update.latestVersion) },
@@ -7174,6 +7209,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     agentUpdateTotalBytes = null,
                     agentUpdateBytesPerSecond = null,
                 )
+            }
+            // A newer CLI can offer model families the cached list never saw, so reload it
+            // as soon as an Antigravity upgrade succeeds (the account is still signed in).
+            if (result.isSuccess && kind == AgentKind.ANTIGRAVITY) {
+                refreshAntigravityModels(quiet = true)
             }
         }
     }
@@ -7239,7 +7279,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun refreshAntigravityModels() {
+    /** Drops the cached model list; the next refresh repopulates it for the current account. */
+    private fun clearAntigravityModelCache() {
+        if (preferences.antigravityModels.isEmpty() && _state.value.antigravityModels.isEmpty()) return
+        preferences.antigravityModels = emptyList()
+        preferences.antigravityModelsRefreshedMillis = 0L
+        _state.update { it.copy(antigravityModels = emptyList()) }
+    }
+
+    /**
+     * Reloads the models the signed-in account can use. [quiet] keeps failures out of the UI
+     * for refreshes the user did not ask for, such as the one after a CLI upgrade.
+     */
+    fun refreshAntigravityModels(quiet: Boolean = false) {
         if (_state.value.antigravityModelsLoading || !installer.isAgentInstalled(AgentKind.ANTIGRAVITY)) return
         _state.update { it.copy(antigravityModelsLoading = true) }
         viewModelScope.launch(Dispatchers.IO) {
@@ -7280,6 +7332,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             val selectedEffort = antigravityEffortFromModel(selected) ?: current.antigravityEffort
                             preferences.antigravityModel = selected
                             preferences.antigravityEffort = selectedEffort
+                            // Cache the list: it belongs to this signed-in account and CLI version.
+                            preferences.antigravityModels = models
+                            preferences.antigravityModelsRefreshedMillis = System.currentTimeMillis()
                             current.copy(
                                 antigravityModelsLoading = false,
                                 antigravityModels = models,
@@ -7289,7 +7344,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         },
                         onFailure = { error -> current.copy(
                             antigravityModelsLoading = false,
-                            toastMessage = error.message ?: str(R.string.vm_antigravity_models_load_failed),
+                            toastMessage = if (quiet) current.toastMessage
+                            else error.message ?: str(R.string.vm_antigravity_models_load_failed),
                         ) },
                     )
                 }
@@ -10175,8 +10231,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _state.value.isRunning &&
                 (_state.value.activeSessionId == null || _state.value.activeSessionId == event.sessionId) &&
                 !isStaleTransportRetryEvent(event)
+        // Only the exact "needs sign-in" message clears the saved account. Matching loose
+        // words like "authentication" used to sign Google AI Pro users out whenever a stale
+        // auth line sat in agy's log tail, which caused the sign-in loop.
         if (event is RuntimeEvent.SessionFailed && _state.value.agentKind == AgentKind.ANTIGRAVITY &&
-            (event.reason.contains("sign-in", true) || event.reason.contains("authentication", true))) {
+            event.reason.contains(ANTIGRAVITY_SIGN_IN_MESSAGE, ignoreCase = true)) {
             antigravityAuthController.invalidateSession(event.reason)
         }
         if (event is RuntimeEvent.SessionFailed && retryWithNextApiKey(event)) return
@@ -10729,6 +10788,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             "Your Antigravity account is out of credits. Check the account plan or wait for credits to reset." -> str(R.string.md_reason_antigravity_no_credits)
             "Antigravity reached the 60-minute task limit. Your files were kept." -> str(R.string.md_reason_antigravity_time_limit)
             "The selected Antigravity model is unavailable. Refresh models in Settings." -> str(R.string.md_reason_antigravity_model_unavailable)
+            "Google says this account can't use Antigravity CLI yet. Check the account's Google AI plan, or sign in with another account." ->
+                str(R.string.md_reason_antigravity_ineligible)
             "Antigravity could not complete the task." -> str(R.string.md_reason_antigravity_failed)
             "Claude subscription login is not supported by DeepSeek Harness. Pick a key-based provider in Settings." -> str(R.string.vm_dsh_claude_unsupported)
             "DeepSeek Harness stopped before processing the prompt" -> str(R.string.md_reason_dsh_stopped_before_prompt)
