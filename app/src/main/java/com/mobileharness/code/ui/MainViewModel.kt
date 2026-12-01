@@ -174,6 +174,9 @@ import com.mobileharness.code.runtime.DSH_CONTINUATION_INSTRUCTION
 import com.mobileharness.code.runtime.RecoveryAction
 import com.mobileharness.code.runtime.RuntimeRecoveryPolicy
 import com.mobileharness.code.runtime.canAutoRestartWithoutTools
+import com.mobileharness.code.runtime.DeviceLoadGuard
+import com.mobileharness.code.runtime.DeviceLoadVerdict
+import com.mobileharness.code.runtime.RuntimeAdmission
 import com.mobileharness.code.runtime.AgentRegistry
 import com.mobileharness.code.runtime.AgentUpdateInfo
 import com.mobileharness.code.runtime.AntigravityAuthController
@@ -3327,6 +3330,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _state.update { it.copy(releaseUi = it.releaseUi.copy(message = str(R.string.release_signing_requires_keystore))) }
             return
         }
+        // A release build runs the same Gradle work as a debug build, so the same read-only device
+        // pre-flight applies: refuse on a critical thermal/memory reading, never interrupt anything.
+        heavyBuildBlockedMessage()?.let { message ->
+            _state.update { it.copy(releaseUi = it.releaseUi.copy(message = message)) }
+            return
+        }
         _state.update {
             it.copy(
                 releaseUi = it.releaseUi.copy(
@@ -4353,6 +4362,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update { it.copy(releaseUi = it.releaseUi.copy(message = signingErrorText(e))) }
                 return@launch
             }
+            // Same read-only pre-flight as the other Gradle entry points: critical thermal state or
+            // exhausted memory refuses the release build; nothing already running is disturbed.
+            heavyBuildBlockedMessage()?.let { message ->
+                _state.update { it.copy(releaseUi = it.releaseUi.copy(message = message)) }
+                return@launch
+            }
             _state.update {
                 it.copy(releaseUi = it.releaseUi.copy(running = true, message = null, stages = emptyList(), success = false, signedApkPath = null, sha256 = null))
             }
@@ -4814,6 +4829,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_state.value.projectTerminalRunning || _state.value.androidBuildRunning) return
         val startingCwd = _state.value.projectTerminalCwd
         val existingLines = _state.value.projectTerminalLines
+        // The interactive terminal is a PRoot guest process too, so it shares the app-wide cap of
+        // two heavy guest processes. Admission is cooperative: on refusal nothing is started and no
+        // running session is touched; the slot is released on every exit path below.
+        val terminalOwner = "terminal:${project.id}"
+        val admission = RuntimeAdmission.check(getApplication(), terminalOwner)
+        if (!admission.allowed) {
+            _state.update { it.copy(toastMessage = admission.refusal ?: RuntimeAdmission.DEFAULT_REFUSAL) }
+            return
+        }
         projectTerminalStopRequested = false
         val requestedPreviewUrl = detectServerUrl(command)
         _state.update {
@@ -4829,43 +4853,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // A long terminal command (gradle/npm/python/…) must keep the app process perceptible so
         // Android does not kill it the moment the user leaves Appbuilder. This mirrors the agent
         // bridges, which already hold the same foreground service for the whole run.
-        startTerminalForegroundService(project)
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching { runProjectTerminalProcess(project.id, command, startingCwd) }
-                    .getOrElse { error ->
-                        ProjectTerminalResult(
-                            output = str(R.string.vm_terminal_error, error.message ?: error::class.java.simpleName),
-                            exitCode = 1,
-                            cwd = startingCwd,
+            try {
+                startTerminalForegroundService(project)
+                admission.warning?.let { warning -> _state.update { it.copy(toastMessage = warning) } }
+                val result = withContext(Dispatchers.IO) {
+                    runCatching { runProjectTerminalProcess(project.id, command, startingCwd) }
+                        .getOrElse { error ->
+                            ProjectTerminalResult(
+                                output = str(R.string.vm_terminal_error, error.message ?: error::class.java.simpleName),
+                                exitCode = 1,
+                                cwd = startingCwd,
+                            )
+                        }
+                }
+                finishTerminalForegroundService(project, result.exitCode)
+                val completedLine = TerminalOutputLine(
+                    command = command,
+                    output = result.output.ifBlank {
+                        if (result.exitCode == 0) "" else str(R.string.vm_process_exited_code, result.exitCode)
+                    },
+                    exitCode = result.exitCode,
+                )
+                val updatedLines = (existingLines + completedLine).takeLast(MAX_PROJECT_TERMINAL_HISTORY)
+                saveProjectTerminal(project.id, result.cwd, updatedLines)
+                if (_state.value.activeProject?.id == project.id) {
+                    _state.update {
+                        it.copy(
+                            projectTerminalLines = updatedLines,
+                            projectTerminalLiveOutput = "",
+                            projectTerminalRunning = false,
+                            projectTerminalCwd = result.cwd,
+                            projectTerminalCommand = null,
                         )
                     }
-            }
-            finishTerminalForegroundService(project, result.exitCode)
-            val completedLine = TerminalOutputLine(
-                command = command,
-                output = result.output.ifBlank {
-                    if (result.exitCode == 0) "" else str(R.string.vm_process_exited_code, result.exitCode)
-                },
-                exitCode = result.exitCode,
-            )
-            val updatedLines = (existingLines + completedLine).takeLast(MAX_PROJECT_TERMINAL_HISTORY)
-            saveProjectTerminal(project.id, result.cwd, updatedLines)
-            if (_state.value.activeProject?.id == project.id) {
-                _state.update {
-                    it.copy(
-                        projectTerminalLines = updatedLines,
-                        projectTerminalLiveOutput = "",
-                        projectTerminalRunning = false,
-                        projectTerminalCwd = result.cwd,
-                        projectTerminalCommand = null,
-                    )
+                    refreshProjectFiles()
                 }
-                refreshProjectFiles()
+                projectTerminalProcess = null
+                projectTerminalProjectId = null
+                projectTerminalStopRequested = false
+            } finally {
+                RuntimeAdmission.release(terminalOwner)
             }
-            projectTerminalProcess = null
-            projectTerminalProjectId = null
-            projectTerminalStopRequested = false
         }
     }
 
@@ -5717,6 +5746,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Reads the phone's thermal, battery and memory state for a build pre-flight.
+     *
+     * A failed read returns null, which every caller treats as "no objection": a safety check must
+     * never make builds impossible on a device whose sensors cannot be read. The guard is strictly
+     * read-only — it never changes a system setting or influences the low-memory killer.
+     */
+    private fun heavyBuildLoad(): DeviceLoadVerdict? =
+        runCatching { DeviceLoadGuard.inspect(getApplication()) }.getOrNull()
+
+    /** Blocking message for a heavy Gradle entry point, or null when the work may start. */
+    private fun heavyBuildBlockedMessage(): String? {
+        val load = heavyBuildLoad() ?: return null
+        if (!load.isBlocked) return null
+        return load.reason ?: str(R.string.an_build_device_blocked)
+    }
+
     private fun startAndroidGradleTask(task: String, action: AndroidAction) {
         val project = _state.value.activeProject ?: return
         if (_state.value.androidBuildRunning) return
@@ -5734,6 +5780,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _state.update { it.copy(toastMessage = str(R.string.vm_wait_terminal_before_build)) }
             return
         }
+        // Read-only device pre-flight. A Gradle build is the heaviest thing the app can start, so it
+        // is refused while Android reports a critical thermal state or the phone is already out of
+        // memory. Nothing on the device is modified and a build that is already running is never
+        // interrupted; a milder reading only warns and lets the build proceed.
+        val load = heavyBuildLoad()
+        if (load?.isBlocked == true) {
+            _state.update {
+                it.copy(toastMessage = load.reason ?: str(R.string.an_build_device_blocked))
+            }
+            return
+        }
+        val loadWarning = load?.takeIf { it.isWarning }?.reason
         val startedAt = System.currentTimeMillis()
         androidBuildStopRequested = false
         _state.update {
@@ -5752,6 +5810,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 toastMessage = null,
             )
         }
+        // The warning must survive the state reset above; it is advisory, not a refusal.
+        loadWarning?.let { warning -> _state.update { it.copy(toastMessage = warning) } }
         saveAndroidBuildRecord(project.id)
         startAndroidBuildForegroundService(project, task)
         viewModelScope.launch(Dispatchers.IO) {

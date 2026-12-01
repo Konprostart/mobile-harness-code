@@ -81,15 +81,68 @@ data class AndroidBuildRecord(
     val recentDurationsMillis: List<Long> = emptyList(),
 )
 
+/**
+ * The bounded Gradle flags every on-device invocation must use.
+ *
+ * `--no-daemon` matters more than it looks: a Gradle daemon starts its own session, so it escapes
+ * the process group that [NativeSpawnProcess] kills when a session ends and survives with a full
+ * heap attached. `--max-workers=2` keeps a build from saturating all eight cores, which is the
+ * fastest way to push a phone into thermal protection. Both the in-app build path and every agent
+ * instruction derive from this single constant so they cannot drift apart.
+ */
+internal const val ANDROID_GRADLE_BOUNDED_FLAGS = "--no-daemon --max-workers=2"
+
+/**
+ * Stops only the *idle* daemons of this guest's Gradle user home. A daemon that is currently
+ * running a build is not a candidate, so a build owned by another session or project is never
+ * interrupted. Used as a best-effort cleanup after an agent session that may have started one.
+ */
+internal const val ANDROID_GRADLE_STOP_DAEMONS = "gradle --stop"
+
+internal const val ANDROID_GRADLE_INIT_SCRIPT = "/root/.gradle/init.d/pocketdev-android.gradle"
+internal const val ANDROID_GRADLE_AAPT2_OVERRIDE = "/root/android-sdk/build-tools/35.0.0/aapt2"
+
+/**
+ * Agent-facing build command. Mirrors [androidGradleCommand] for a CLI running inside the guest,
+ * including the wall-clock cap so a wedged build cannot hold the session until its total budget.
+ */
+internal fun androidAgentBuildCommand(task: String, timeout: String = "15m"): String =
+    "timeout $timeout gradle $ANDROID_GRADLE_BOUNDED_FLAGS " +
+        "-Dorg.gradle.jvmargs= " +
+        "--init-script $ANDROID_GRADLE_INIT_SCRIPT " +
+        "-Pandroid.aapt2FromMavenOverride=$ANDROID_GRADLE_AAPT2_OVERRIDE " +
+        "$task --console=plain --stacktrace"
+
+/**
+ * The bounded-build instructions injected into every agent prompt (Claude Code, DeepSeek Harness,
+ * Goose).
+ *
+ * Kept in one place and unit-tested because the wording is a safety control: a Gradle daemon owns
+ * its own session, so it outlives the process group PocketDev terminates and keeps a multi-gigabyte
+ * heap alive on a phone long after the session ended.
+ */
+internal fun boundedAgentBuildGuidance(): String = buildString {
+    appendLine(
+        "Always run Gradle with $ANDROID_GRADLE_BOUNDED_FLAGS and a wall-clock timeout, for " +
+            "example: `${androidAgentBuildCommand("assembleDebug")}`. Never use plain " +
+            "`gradle build`, never start or keep a Gradle daemon, never run two builds at the same " +
+            "time, and never leave a build running in the background.",
+    )
+    appendLine(
+        "If a Gradle daemon was started anyway, finish with `$ANDROID_GRADLE_STOP_DAEMONS`, which " +
+            "stops only idle daemons and never interrupts a running build.",
+    )
+}
+
 internal fun androidGradleCommand(root: File, task: String, jvmArgs: String? = null): String {
     val launcher = File(root, "gradlew").takeIf(File::isFile)?.let { "bash ./gradlew" } ?: "gradle"
     // Inject an explicit, RAM-aware heap/metaspace profile. Single-quoting the value
     // keeps it one shell token while still passing the inner space-separated flags, and
     // a command-line `-D` wins over any stale `org.gradle.jvmargs` in the project.
     val memoryFlag = if (jvmArgs.isNullOrBlank()) "" else " -Dorg.gradle.jvmargs='$jvmArgs'"
-    return "$launcher$memoryFlag --no-daemon --max-workers=2 " +
-        "--init-script /root/.gradle/init.d/pocketdev-android.gradle " +
-        "-Pandroid.aapt2FromMavenOverride=/root/android-sdk/build-tools/35.0.0/aapt2 " +
+    return "$launcher$memoryFlag $ANDROID_GRADLE_BOUNDED_FLAGS " +
+        "--init-script $ANDROID_GRADLE_INIT_SCRIPT " +
+        "-Pandroid.aapt2FromMavenOverride=$ANDROID_GRADLE_AAPT2_OVERRIDE " +
         // Gradle daemons can remain attached to deleted PRoot paths after an
         // interrupted build. A bounded, no-daemon invocation is more reliable
         // on Android and avoids leaving a second busy daemon behind.

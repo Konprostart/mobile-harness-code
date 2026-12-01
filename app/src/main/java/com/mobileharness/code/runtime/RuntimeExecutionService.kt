@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import com.mobileharness.code.MainActivity
 import com.mobileharness.code.R
@@ -36,14 +37,34 @@ class RuntimeExecutionService : Service() {
     private val wakeLockHandler = Handler(Looper.getMainLooper())
 
     /**
+     * Wall-clock budget for keeping the CPU awake, tracked across refreshes. Kept as a pure object
+     * so the bound can be unit-tested instead of only being exercised by a multi-hour session.
+     */
+    private val wakeBudget = WakeLockBudget()
+
+    /** `SystemClock.elapsedRealtime()` when the current hold began, or 0 when none is held. */
+    private var wakeLockHeldSince: Long = 0L
+    private var wakeLockExhausted: Boolean = false
+
+    /**
      * Re-acquires the PARTIAL_WAKE_LOCK before the 90-minute timer can expire. Android releases a
      * wakelock after its requested timeout even while the service is alive, so a single long build
-     * or agent turn would otherwise lose CPU wakefulness mid-flight. The task runs for as long as a
-     * task is actually active; it is cancelled on every terminal path (complete/fail/cancel/destroy).
+     * or agent turn would otherwise lose CPU wakefulness mid-flight.
+     *
+     * The refresh is *bounded*: a task may hold the CPU awake for at most
+     * [WakeLockBudget.DEFAULT_MAX_TASK_MS] in total. Past that point the lock is released for
+     * good and the user is told, because an unbounded wake lock plus a Gradle build is exactly the
+     * combination that lets a phone heat itself into thermal shutdown. The task itself is never
+     * killed here — interrupting a build mid-write is worse than letting Android throttle it — so
+     * the only consequence is that the CPU may doze between steps.
      */
     private val wakeLockRefresh = object : Runnable {
         override fun run() {
             if (!taskRunning) return
+            if (wakeBudget.isExhausted) {
+                exhaustWakeLockBudget()
+                return
+            }
             releaseWakeLock()
             acquireWakeLock()
         }
@@ -94,6 +115,13 @@ class RuntimeExecutionService : Service() {
             }
             else -> {
                 taskRunning = true
+                // A fresh task starts with a fresh wake budget; an already-held lock keeps its
+                // accounting so a superseded task cannot silently reset the limit.
+                if (wakeLock?.isHeld != true) {
+                    wakeBudget.reset()
+                    wakeLockHeldSince = 0L
+                    wakeLockExhausted = false
+                }
                 val detail = intent?.getStringExtra(EXTRA_DETAIL)?.takeIf(String::isNotBlank)
                     ?: AppStrings.get(this, R.string.rt_exec_working_in, projectName)
                 startForeground(
@@ -158,20 +186,54 @@ class RuntimeExecutionService : Service() {
 
     private fun acquireWakeLock() {
         if (wakeLock?.isHeld == true) return
+        // Never request more than the remaining budget, so the last hold cannot overshoot it.
+        val holdMs = wakeBudget.nextHoldMs()
+        if (holdMs <= 0L) {
+            exhaustWakeLockBudget()
+            return
+        }
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "com.mobileharness.code:active-coding-task")
             .apply {
                 setReferenceCounted(false)
-                acquire(MAX_WAKE_LOCK_MS)
+                acquire(holdMs)
             }
+        wakeLockHeldSince = SystemClock.elapsedRealtime()
         wakeLockHandler.removeCallbacks(wakeLockRefresh)
-        wakeLockHandler.postDelayed(wakeLockRefresh, MAX_WAKE_LOCK_MS / 2)
+        wakeLockHandler.postDelayed(wakeLockRefresh, wakeBudget.refreshDelayMs(holdMs))
     }
 
     private fun releaseWakeLock() {
         wakeLockHandler.removeCallbacks(wakeLockRefresh)
-        wakeLock?.takeIf { it.isHeld }?.release()
+        val held = wakeLock
+        if (held != null && held.isHeld) {
+            if (wakeLockHeldSince > 0L) {
+                wakeBudget.recordHeld(SystemClock.elapsedRealtime() - wakeLockHeldSince)
+            }
+            held.release()
+        }
+        wakeLockHeldSince = 0L
         wakeLock = null
+    }
+
+    /**
+     * Gives up the CPU wakefulness once the per-task budget is spent. The task keeps running and is
+     * told nothing; the user gets a notification instead of a silently degraded task.
+     */
+    private fun exhaustWakeLockBudget() {
+        releaseWakeLock()
+        wakeBudget.spendAll()
+        if (wakeLockExhausted) return
+        wakeLockExhausted = true
+        runCatching {
+            getSystemService(NotificationManager::class.java).notify(
+                RUNNING_NOTIFICATION_ID,
+                runningNotification(
+                    AppStrings.get(this, R.string.rt_exec_wake_budget_exhausted),
+                    includeStop = canStop,
+                ),
+            )
+        }
     }
 
     override fun onDestroy() {
@@ -197,7 +259,6 @@ class RuntimeExecutionService : Service() {
         private const val RESULT_CHANNEL_ID = "task-results"
         private const val RUNNING_NOTIFICATION_ID = 41
         private const val RESULT_NOTIFICATION_ID = 42
-        private const val MAX_WAKE_LOCK_MS = 90 * 60 * 1_000L
 
         fun ensureNotificationChannels(context: android.content.Context) {
             val manager = context.getSystemService(NotificationManager::class.java)

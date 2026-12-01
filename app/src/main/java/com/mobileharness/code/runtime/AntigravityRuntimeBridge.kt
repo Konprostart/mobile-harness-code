@@ -423,6 +423,13 @@ class AntigravityRuntimeBridge(
             emitFailure(sessionId, "Antigravity CLI is not installed. Open Settings → Coding agent to install it.")
             return@withContext sessionId
         }
+        // Global overload admission: at most two heavy guest sessions, and only when the phone is
+        // not already thermally throttled, low on battery or short of memory.
+        val admission = RuntimeAdmission.check(context, sessionId)
+        if (!admission.allowed) {
+            emitFailure(sessionId, admission.refusal ?: RuntimeAdmission.DEFAULT_REFUSAL)
+            return@withContext sessionId
+        }
 
         runCatching {
             RuntimeTaskController.stopAction = {
@@ -430,6 +437,7 @@ class AntigravityRuntimeBridge(
                 activeProcess?.destroy()
             }
             startForegroundRuntime(projectSlug)
+            admission.warning?.let { pushForegroundProgress(it, force = true) }
             pushForegroundProgress(R.string.rt_bridge_starting, "Antigravity")
             val installed = installer.installedRuntime()
             val workspace = checkpoints.ensureWorkspace(projectId)
@@ -614,6 +622,8 @@ class AntigravityRuntimeBridge(
             if (userStopRequested) cancelForegroundRuntime()
             else finishForegroundRuntime(false, projectSlug, message)
         }
+        // Released on every terminal path, before any cleanup that could throw.
+        RuntimeAdmission.release(sessionId)
         activeProcess = null
         activeSessionId = null
         activeProjectSlug = ""
@@ -745,10 +755,11 @@ class AntigravityRuntimeBridge(
         pushForegroundProgress(AppStrings.get(context, id, *args))
     }
 
-    private fun pushForegroundProgress(detailRaw: String) {
+    private fun pushForegroundProgress(detailRaw: String, force: Boolean = false) {
         if (activeSessionId == null) return
         val now = android.os.SystemClock.elapsedRealtime()
-        if (now - lastForegroundProgressAt < FOREGROUND_PROGRESS_MIN_INTERVAL_MS) return
+        // Throttled by default; a safety warning must not be swallowed by the throttle window.
+        if (!force && now - lastForegroundProgressAt < FOREGROUND_PROGRESS_MIN_INTERVAL_MS) return
         lastForegroundProgressAt = now
         val detail = detailRaw.replace(Regex("\\s+"), " ").trim().take(110)
         val elapsed = (now - taskStartedAtElapsedRealtime).coerceAtLeast(0L) / 1_000L

@@ -161,6 +161,16 @@ class GooseRuntimeBridge(
             return@withContext sessionId
         }
 
+        // Global overload admission: at most two heavy guest sessions, and only when the phone is
+        // not already thermally throttled, low on battery or short of memory.
+        val admission = RuntimeAdmission.check(context, sessionId)
+        if (!admission.allowed) {
+            val message = admission.refusal ?: RuntimeAdmission.DEFAULT_REFUSAL
+            sessionStore.recordTerminal(sessionId, RuntimeSessionState.FAILED, exitCode = null, lastError = message)
+            eventBus.emit(RuntimeEvent.SessionFailed(sessionId, message))
+            return@withContext sessionId
+        }
+
         runCatching {
             RuntimeTaskController.stopAction = {
                 userStopRequested = true
@@ -174,6 +184,7 @@ class GooseRuntimeBridge(
                 }
             }
             startForegroundRuntime(projectSlug)
+            admission.warning?.let { pushForegroundProgress(it, force = true) }
             val installed = installer.installedRuntime()
             check(installer.isAgentInstalled(AgentKind.GOOSE)) {
                 "Goose is not installed. Open Settings → Coding agent to install it."
@@ -239,6 +250,8 @@ class GooseRuntimeBridge(
             if (userStopRequested) cancelForegroundRuntime()
             else finishForegroundRuntime(false, projectSlug, message)
         }
+        // Released on every terminal path, before any cleanup that could throw.
+        RuntimeAdmission.release(sessionId)
         activeProcess = null
         activeSessionId = null
         liveSession = null
@@ -580,6 +593,8 @@ class GooseRuntimeBridge(
         }
         sb.appendLine("Working directory: $guestWorkspacePath")
         sb.appendLine("Project kind: ${projectKind.name.lowercase()}")
+        // Same bounded-build safety control as the other agents: no Gradle daemon, two workers.
+        sb.append(boundedAgentBuildGuidance())
         sb.appendLine()
         sb.appendLine("Now, respond to this task:")
         sb.append(currentPrompt)
@@ -612,10 +627,11 @@ class GooseRuntimeBridge(
         pushForegroundProgress(AppStrings.get(context, id, *args))
     }
 
-    private fun pushForegroundProgress(detailRaw: String) {
+    private fun pushForegroundProgress(detailRaw: String, force: Boolean = false) {
         if (activeSessionId == null) return
         val now = android.os.SystemClock.elapsedRealtime()
-        if (now - lastForegroundProgressAt < FOREGROUND_PROGRESS_MIN_INTERVAL_MS) return
+        // Throttled by default; a safety warning must not be swallowed by the throttle window.
+        if (!force && now - lastForegroundProgressAt < FOREGROUND_PROGRESS_MIN_INTERVAL_MS) return
         lastForegroundProgressAt = now
         val detail = detailRaw.replace(Regex("\\s+"), " ").trim().take(110)
         val elapsedMs = taskStartedAtElapsedRealtime.takeIf { it > 0 }?.let { now - it } ?: 0L

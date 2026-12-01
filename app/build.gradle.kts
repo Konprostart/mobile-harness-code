@@ -15,6 +15,12 @@ val testSecrets = Properties().apply {
 }
 val playBuild = providers.gradleProperty("playBuild").orNull?.toBoolean() == true ||
     providers.gradleProperty("playFeasibility").orNull?.toBoolean() == true
+// The upstream NDK ships host toolchains for x86_64 only, so an aarch64 phone
+// cannot run its clang/ninja. CI (x86_64) keeps compiling the native code from
+// source; aarch64 hosts package the same libraries from prebuilt-jni/ instead
+// by passing -PmhPrebuiltJni=true or MH_PREBUILT_JNI=1.
+val prebuiltJni = providers.gradleProperty("mhPrebuiltJni").orNull?.toBoolean() == true ||
+    providers.environmentVariable("MH_PREBUILT_JNI").orNull?.toBoolean() == true
 val privacyPolicyUrl = providers.gradleProperty("privacyPolicyUrl").orNull
     ?: "https://github.com/Konprostart/mobile-harness-code/blob/main/PRIVACY.md"
 val uploadStorePath = providers.environmentVariable("MH_UPLOAD_STORE_FILE").orNull
@@ -89,8 +95,8 @@ android {
         targetSdk = if (playBuild) 36 else 28
         // Keep literal defaults so F-Droid's static manifest parser can detect
         // the tagged release. Gradle properties may still override Play builds.
-        versionCode = 64
-        versionName = "1.26.1"
+        versionCode = 65
+        versionName = "1.26.2"
         providers.gradleProperty("appVersionCode").orNull?.toIntOrNull()?.let { versionCode = it }
         providers.gradleProperty("appVersionName").orNull?.let { versionName = it }
 
@@ -159,10 +165,19 @@ android {
         compose = true
         buildConfig = true
     }
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
-            version = "3.22.1"
+    if (prebuiltJni) {
+        // Same libraries, extracted from the last signed APK built from these
+        // exact C sources; used only where the NDK cannot run (aarch64 host).
+        sourceSets.getByName("main").jniLibs.srcDir(file("../prebuilt-jni"))
+        // They are already stripped, and the NDK's llvm-strip cannot execute on
+        // an aarch64 host, so keep the symbols exactly as they are.
+        packaging.jniLibs.keepDebugSymbols += "**/*.so"
+    } else {
+        externalNativeBuild {
+            cmake {
+                path = file("src/main/cpp/CMakeLists.txt")
+                version = "3.22.1"
+            }
         }
     }
     packaging.resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -287,7 +302,7 @@ val sbomOutputDir = layout.buildDirectory.dir("reports/sbom")
 // defaultConfig literal, overridable via -PappVersionName) instead of a stale
 // hardcoded value. Kept as a separate expression so F-Droid's static parser
 // still sees the literal versionName assignment inside defaultConfig.
-val sbomVersionName = providers.gradleProperty("appVersionName").orNull ?: "1.26.1"
+val sbomVersionName = providers.gradleProperty("appVersionName").orNull ?: "1.26.2"
 
 val generateSbom = tasks.register("generateSbom") {
     group = "verification"

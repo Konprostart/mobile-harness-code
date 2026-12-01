@@ -262,6 +262,13 @@ class ClaudeRuntimeBridge(
 
         var formatGateway: LocalFormatGateway? = null
         var openRouterGateway: OpenRouterRoutingGateway? = null
+        // Overload admission. Two independent limits are checked before any guest process exists:
+        // a global cap on concurrent agent sessions, and the phone's current thermal/battery/memory
+        // state. Both refuse only a *new* session; neither interrupts work that is already running.
+        val admission = RuntimeAdmission.check(context, sessionId)
+        if (!admission.allowed) {
+            return@withContext rejectSession(sessionId, admission.refusal ?: RuntimeAdmission.DEFAULT_REFUSAL)
+        }
         runCatching {
             RuntimeTaskController.stopAction = {
                 userStopRequested = true
@@ -275,6 +282,7 @@ class ClaudeRuntimeBridge(
                 }
             }
             startForegroundRuntime(projectSlug)
+            admission.warning?.let { pushForegroundProgress(it, force = true) }
             // Setup and release checks happen once in the app-start loading flow.
             // Sending a prompt must never perform network update checks or put setup
             // messages into the conversation.
@@ -437,6 +445,8 @@ class ClaudeRuntimeBridge(
                 )
             }
         }
+        // Released on every terminal path of the session, before any cleanup that could throw.
+        RuntimeAdmission.release(sessionId)
         formatGateway?.close()
         openRouterGateway?.close()
         activeProcess = null
@@ -930,6 +940,17 @@ class ClaudeRuntimeBridge(
         }
     }
 
+    /**
+     * Refuses a session before any guest process exists (concurrency cap or device overload) and
+     * reports it through the normal failure path, so the UI shows a retry card instead of a
+     * silently dead session. Nothing is killed: an already-running session is never disturbed.
+     */
+    private suspend fun rejectSession(sessionId: String, message: String): String {
+        DebugLog.w("ClaudeBridge", "Session refused before launch: $message")
+        emitFailureOnce(sessionId, message)
+        return sessionId
+    }
+
     private fun sanitizeForDisplay(value: String): String {
         return value
             .replace(Regex("sk-[A-Za-z0-9_-]{8,}"), "sk-••••")
@@ -967,6 +988,11 @@ class ClaudeRuntimeBridge(
         sb.appendLine("The bundled Maven cache handles the base toolchain; Gradle may download project-specific libraries normally. Set android.useAndroidX=true for AndroidX or Compose projects.")
         sb.appendLine("PocketDev globally configures Gradle to use the SDK's ARM64 aapt2. Do not use the x86_64 Maven aapt2, investigate its architecture, or add android.aapt2FromMavenOverride to the project.")
         sb.appendLine("Use the installed `gradle` command for Android builds; do not ask the user to install Android Studio, an SDK, Gradle, ADB, or Termux.")
+        // Bounded Gradle guidance. A Gradle daemon owns its own session, so it survives the process
+        // group PocketDev terminates when a session ends and can keep a multi-gigabyte heap alive on
+        // a phone. --no-daemon plus --max-workers=2 is the difference between a build that finishes
+        // and one that thermally throttles or is killed by Android.
+        sb.append(boundedAgentBuildGuidance())
         sb.appendLine("For local servers, give a clear start command and never use a kill command that searches its own command text with pgrep, because it can terminate the terminal itself.")
         sb.appendLine("</project_workspace>")
         sb.appendLine()
@@ -1280,10 +1306,11 @@ class ClaudeRuntimeBridge(
         pushForegroundProgress(AppStrings.get(context, id, *args))
     }
 
-    private fun pushForegroundProgress(detailRaw: String) {
+    private fun pushForegroundProgress(detailRaw: String, force: Boolean = false) {
         if (activeSessionId == null) return
         val now = android.os.SystemClock.elapsedRealtime()
-        if (now - lastForegroundProgressAt < FOREGROUND_PROGRESS_MIN_INTERVAL_MS) return
+        // Throttled by default; a safety warning must not be swallowed by the throttle window.
+        if (!force && now - lastForegroundProgressAt < FOREGROUND_PROGRESS_MIN_INTERVAL_MS) return
         lastForegroundProgressAt = now
         val detail = detailRaw.replace(Regex("\\s+"), " ").trim().take(110)
         val elapsedMs = taskStartedAtElapsedRealtime.takeIf { it > 0 }?.let { now - it } ?: 0L

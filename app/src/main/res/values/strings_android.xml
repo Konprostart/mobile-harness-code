@@ -27,6 +27,7 @@
     <string name="an_could_not_start_install">Could not start APK installation</string>
     <string name="an_could_not_start_installer">Could not start Android\'s installer</string>
     <string name="an_stopping_gradle">Stopping Gradle safely…</string>
+    <string name="an_build_device_blocked">The phone is too hot or too low on memory to start a build right now.</string>
     <string name="an_preparing_clean">Preparing clean…</string>
     <string name="an_preparing_build">Preparing Android build…</string>
     <string name="an_cleaning_project">Cleaning project…</string>

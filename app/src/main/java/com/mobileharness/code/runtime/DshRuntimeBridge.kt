@@ -202,6 +202,15 @@ class DshRuntimeBridge(
         }
 
         var openRouterGateway: OpenRouterRoutingGateway? = null
+        // Global overload admission: at most two heavy guest sessions, and only when the phone is
+        // not already thermally throttled, low on battery or short of memory.
+        val admission = RuntimeAdmission.check(context, sessionId)
+        if (!admission.allowed) {
+            val message = admission.refusal ?: RuntimeAdmission.DEFAULT_REFUSAL
+            sessionStore.recordTerminal(sessionId, RuntimeSessionState.FAILED, exitCode = null, lastError = message)
+            eventBus.emit(RuntimeEvent.SessionFailed(sessionId, message))
+            return@withContext sessionId
+        }
         runCatching {
             RuntimeTaskController.stopAction = {
                 userStopRequested = true
@@ -215,6 +224,7 @@ class DshRuntimeBridge(
                 }
             }
             startForegroundRuntime(projectSlug)
+            admission.warning?.let { pushForegroundProgress(it, force = true) }
             val installed = installer.installedRuntime()
             check(installer.isAgentInstalled(com.mobileharness.code.model.AgentKind.DEEPSEEK_HARNESS)) {
                 "DeepSeek Harness is not installed. Open Settings → Coding agent to install it."
@@ -334,6 +344,8 @@ class DshRuntimeBridge(
                 )
             }
         }
+        // Released on every terminal path, before any cleanup that could throw.
+        RuntimeAdmission.release(sessionId)
         openRouterGateway?.close()
         liveSession = null
         activeProcess = null
@@ -1034,6 +1046,8 @@ class DshRuntimeBridge(
             sb.appendLine("The bundled Maven cache handles the base toolchain; Gradle may download project-specific libraries normally. Set android.useAndroidX=true for AndroidX or Compose projects.")
             sb.appendLine("PocketDev globally configures Gradle to use the SDK's ARM64 aapt2. Do not use the x86_64 Maven aapt2, investigate its architecture, or add android.aapt2FromMavenOverride to the project.")
             sb.appendLine("Use the installed `gradle` command for Android builds; do not ask the user to install Android Studio, an SDK, Gradle, ADB, or Termux.")
+            // Same bounded-build safety control as Claude Code: no daemon, two workers, a timeout.
+            sb.append(boundedAgentBuildGuidance())
         } else {
             sb.appendLine("The optional Android build toolchain is not installed in this PocketDev runtime. You may create Android project files, but do not claim that Gradle, the Android SDK, or aapt2 is available and do not present build or install commands as verified. Tell the user to add the Android development stack in PocketDev Settings before building.")
         }
@@ -1072,10 +1086,11 @@ class DshRuntimeBridge(
         pushForegroundProgress(AppStrings.get(context, id, *args))
     }
 
-    private fun pushForegroundProgress(detailRaw: String) {
+    private fun pushForegroundProgress(detailRaw: String, force: Boolean = false) {
         if (activeSessionId == null) return
         val now = android.os.SystemClock.elapsedRealtime()
-        if (now - lastForegroundProgressAt < FOREGROUND_PROGRESS_MIN_INTERVAL_MS) return
+        // Throttled by default; a safety warning must not be swallowed by the throttle window.
+        if (!force && now - lastForegroundProgressAt < FOREGROUND_PROGRESS_MIN_INTERVAL_MS) return
         lastForegroundProgressAt = now
         val detail = detailRaw.replace(Regex("\\s+"), " ").trim().take(110)
         val elapsedMs = taskStartedAtElapsedRealtime.takeIf { it > 0 }?.let { now - it } ?: 0L

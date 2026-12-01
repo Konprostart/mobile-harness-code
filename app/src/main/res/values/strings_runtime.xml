@@ -69,6 +69,7 @@
     <string name="rt_exec_task_attention">Task needs attention</string>
     <string name="rt_exec_could_not_finish">Mobile Harness Code could not finish the task.</string>
     <string name="rt_exec_stop_task">Stop task</string>
+    <string name="rt_exec_wake_budget_exhausted">Long-run limit reached. The task keeps going, but Android may slow it down to protect the phone.</string>
     <string name="rt_exec_channel_running">Running coding tasks</string>
     <string name="rt_exec_channel_running_description">Shows progress while Mobile Harness Code is working in the background</string>
     <string name="rt_exec_channel_results">Task results</string>
