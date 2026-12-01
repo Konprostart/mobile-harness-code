@@ -1,30 +1,40 @@
-# APK Verification Report — device load guards (v1.26.2)
+# APK Verification Report — startup crash-loop recovery (v1.26.3)
 
-Generated: 2026-12-01 15:22:00 UTC
-File: dist/apk/mobile-harness-online-1.26.2-signing-2026-12-01.apk
-Size: 111813374 bytes
-SHA-256: 50b0e39d4056b6eae552c9bf395cdce0406aabf0ad058326042e74900c291231
-Release: https://github.com/Konprostart/mobile-harness-code/releases/tag/v1.26.2
-Source: commit a6acc13 (tag v1.26.2)
-CI: run 46674287922 built, tested, linted and published the unsigned APK; the
-    signed build below replaced that asset. The published asset digest matches
-    the SHA-256 above.
+Generated: 2026-12-01 18:25:00 UTC
+File: dist/apk/mobile-harness-online-1.26.3-signing-2026-12-01.apk
+Size: 111872399 bytes
+SHA-256: 5f67f07108d3e5d196edaccbb2481f0c287a4660056ac9bd5e98ef653af1c3e1
+Release: https://github.com/Konprostart/mobile-harness-code/releases/tag/v1.26.3
+Source: commit f696835 (tag v1.26.3)
+CI: run 46711715390 built, tested, linted and published the unsigned APK; the
+    signed build below replaced that asset. The digest GitHub reports for the
+    published asset is sha256:5f67f07108d3e5d196edaccbb2481f0c287a4660056ac9bd5e98ef653af1c3e1,
+    which matches the SHA-256 above.
 
 ## Identity
 ```
-package: name='com.mobileharness.code' versionCode='65' versionName='1.26.2' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'
+package: name='com.mobileharness.code' versionCode='66' versionName='1.26.3' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'
 minSdkVersion:'28'
+targetSdkVersion:'28'
 ```
 
 ## Signature
 ```
+Verifies
+Verified using v1 scheme (JAR signing): true
+Verified using v2 scheme (APK Signature Scheme v2): true
+Verified using v3 scheme (APK Signature Scheme v3): true
 Signer #1 certificate DN: CN=Mobile Harness Code, OU=Mobile, O=Konprostart, L=Internet, C=US
 Signer #1 certificate SHA-256 digest: f72043e45e10a2974925e38569d4b09db176dee4caf156eb98e90ff930a5750f
 ```
-Same release certificate as every previous release; upgrades install in place.
+Same release certificate as every previous release; upgrades install in place over
+an existing v1.26.2 install (package unchanged, versionCode increased 65 → 66).
 
-Scheme coverage: v3 (APK Signature Scheme v3) verified. v1/v2 are not emitted by
-AGP for minSdk 28 — v3 alone covers the supported installers.
+Scheme coverage is reported by `apksigner verify --min-sdk-version 21`: all three
+schemes are present. Without that flag apksigner derives minSdk 28 from the
+manifest and stops reporting v1/v2 as unnecessary, which is why earlier reports
+under-stated the coverage. `META-INF/MANIFEST.MF`, `META-INF/CERT.SF` and
+`META-INF/CERT.RSA` are physically present in the archive.
 
 ## ZIP alignment (16 KiB pages)
 ```
@@ -56,16 +66,29 @@ in ELF section-name ordering (identical code and data).
 
 ## Changes from this pass present in dex
 ```
-AgentProcessGate, AgentProcessLimiter, RuntimeAdmission,
-DeviceLoadGuard, WakeLockBudget
+CrashGuard, CrashGuardPolicy, CrashGuardState, RecoveryScreen
 ```
-New string resources `an_build_device_blocked` and
-`rt_exec_wake_budget_exhausted` are present in resources.arsc and translated in
-ar, el, es, hi, ru and zh.
+New string resources `recovery_title`, `recovery_body`, `recovery_data_safe`,
+`recovery_try_again`, `recovery_safe_mode`, `recovery_safe_mode_help`,
+`recovery_details_show`, `recovery_details_hide`, `recovery_details_title`,
+`recovery_copy_details`, `recovery_copied`, `recovery_no_details`,
+`recovery_history_title`, `recovery_history_entry`, `recovery_evidence_crashes`,
+`recovery_evidence_launches` and `recovery_safe_mode_active` are present in
+resources.arsc and translated in ar, el, es, hi, ru and zh.
+
+## Safety properties verified by tests
+
+- `CrashGuardPolicyTest` (17 tests): crash-loop threshold, launch threshold,
+  window expiry, graceful-stop exemption, process-restart and reboot handling,
+  corrupt guard state, healthy reset, usable-stage gate.
+- `RecoverySafetyGuardsTest` (6 tests): the recovery screen does not reference
+  MainViewModel, CrashGuard deletes no user data, crash history is never cleared
+  from recovery, the activity does not construct the view model in recovery mode,
+  and a single crash handler feeds both consumers.
 
 ## Publication
 
-Released as `mobile-harness-online.apk` on GitHub Release v1.26.2.
-The asset downloaded from the release was compared byte for byte with the local
-signed build and both SHA-256 values are
-`50b0e39d4056b6eae552c9bf395cdce0406aabf0ad058326042e74900c291231`.
+Released as `mobile-harness-online.apk` on GitHub Release v1.26.3.
+The asset published in the release is byte-for-byte the local signed build and
+both SHA-256 values are
+`5f67f07108d3e5d196edaccbb2481f0c287a4660056ac9bd5e98ef653af1c3e1`.

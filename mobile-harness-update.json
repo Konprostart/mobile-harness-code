@@ -1,12 +1,12 @@
 {
-  "versionCode": 65,
-  "versionName": "1.26.2",
-  "notes": "Reliability guards for long agent and build sessions. Gradle instructions used by every agent (Claude Code, Antigravity, DeepSeek Harness, Goose) now come from one shared helper that always passes --no-daemon --max-workers=2, forbids bare `gradle build`, forbids parallel or background builds and stops idle daemons afterwards, so an agent can no longer leave a Gradle daemon running. The execution wake lock is bounded: 180 minutes per task, partial holds capped at 90 minutes and a refresh at half the remaining budget; when the budget is spent the lock is released and the user is notified instead of the task being killed mid-write. Concurrent guest sessions are capped at two and the slot is always released. Every launch now runs a read-only BatteryManager/ActivityManager pre-flight (temperature, charge, free memory): too hot or too low on memory refuses new work, a warning lets it proceed. In-app builds and the release pipeline run the same pre-flight. Existing permission, approval and root handling are unchanged. This APK is SIGNED (V1+V2+V3); install mobile-harness-online.apk.",
+  "versionCode": 66,
+  "versionName": "1.26.3",
+  "notes": "Startup crash-loop recovery. A corrupt stored state or a failing view model used to leave the app in an endless \"keeps stopping\" loop with no way out. A new startup guard counts real uncaught exceptions (two within ten minutes) and launches that never reached a usable screen and never stopped gracefully (three within thirty minutes); when either threshold is hit the app opens a dedicated recovery screen instead of crashing again. The recovery screen depends on no view model, repository or network, so it still opens when the normal UI cannot: it offers a normal retry, a one-launch safe mode that skips only the optional startup work over persisted state, and the recorded crash details, which can be copied. Recovery never deletes user data — it clears only the guard's own counters. A launch is counted as failed only when it never became usable AND never reached onStop, so opening and closing the app quickly can no longer force a healthy install into recovery. Crash history in Developer Tools is unchanged. Existing permission, approval, root and signing handling are unchanged. This APK is SIGNED (V1+V2+V3); install mobile-harness-online.apk.",
   "artifacts": {
     "online": {
-      "url": "https://github.com/Konprostart/mobile-harness-code/releases/download/v1.26.2/mobile-harness-online.apk",
-      "sha256": "50b0e39d4056b6eae552c9bf395cdce0406aabf0ad058326042e74900c291231",
-      "sizeBytes": 111813374
+      "url": "https://github.com/Konprostart/mobile-harness-code/releases/download/v1.26.3/mobile-harness-online.apk",
+      "sha256": "5f67f07108d3e5d196edaccbb2481f0c287a4660056ac9bd5e98ef653af1c3e1",
+      "sizeBytes": 111872399
     }
   }
 }
