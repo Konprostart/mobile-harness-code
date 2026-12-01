@@ -56,11 +56,22 @@ class BackupManager(
         password: CharArray?,
         checkCancelled: () -> Unit = {},
         progress: (BackupProgress) -> Unit = {},
+        /**
+         * Whether app-private signing material (the legacy Release & Signing keystore directory)
+         * may be captured. It is gated a second time by [password]: an unencrypted backup never
+         * contains it.
+         *
+         * Callers that hand the archive to a third party — currently the Telegram `/backup`
+         * command, which uploads the file to a chat — pass `false`. The vault remains the owner of
+         * those keys, and a chat log is not a safe transport for a private signing key, so a remote
+         * backup keeps every project and setting but leaves the keystore on this device.
+         */
+        includeSigningMaterial: Boolean = true,
     ): BackupSummary {
         progress(BackupProgress(BackupStage.SCANNING))
         val includeSecrets = password != null
         val directories = mutableListOf<String>()
-        val items = collect(includeSecrets, directories, checkCancelled)
+        val items = collect(includeSecrets, includeSecrets && includeSigningMaterial, directories, checkCancelled)
         val total = items.sumOf { it.file.length() }
         val prefs = stores.exportPrefs()
         val projects = projectCount(prefs)
@@ -277,7 +288,12 @@ class BackupManager(
 
     private fun isSafeId(id: String) = id.none { it == '/' || it == '\\' || it == '\u0000' } && id != "." && id != ".."
 
-    private fun collect(includeHome: Boolean, directories: MutableList<String>, checkCancelled: () -> Unit): List<Item> {
+    private fun collect(
+        includeHome: Boolean,
+        includeSigningMaterial: Boolean,
+        directories: MutableList<String>,
+        checkCancelled: () -> Unit,
+    ): List<Item> {
         val items = mutableListOf<Item>()
         DATA_DIRS.forEach { directory ->
             val root = File(filesDir, directory)
@@ -300,11 +316,13 @@ class BackupManager(
                     }
                 }
             }
-            SIGNING_DIRS.forEach { directory ->
-                val root = File(filesDir, directory)
-                if (!root.isDirectory) return@forEach
-                walk(root, "$SIGNING_PREFIX/$directory", items, directories, checkCancelled) { dir ->
-                    dir.name !in SIGNING_SKIPPED_DIRECTORIES
+            if (includeSigningMaterial) {
+                SIGNING_DIRS.forEach { directory ->
+                    val root = File(filesDir, directory)
+                    if (!root.isDirectory) return@forEach
+                    walk(root, "$SIGNING_PREFIX/$directory", items, directories, checkCancelled) { dir ->
+                        dir.name !in SIGNING_SKIPPED_DIRECTORIES
+                    }
                 }
             }
         }
@@ -402,7 +420,9 @@ class BackupManager(
 
         /**
          * Host-side app-private folders holding signing material (the in-app Release & Signing
-         * keystore). Captured only in password-protected backups, since they contain a private key.
+         * keystore). Captured only in password-protected backups, since they contain a private key,
+         * and additionally suppressed for callers that pass `includeSigningMaterial = false`
+         * because the archive leaves the device.
          */
         val SIGNING_DIRS = listOf("release")
 

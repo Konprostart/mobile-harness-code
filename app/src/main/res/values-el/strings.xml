@@ -916,7 +916,7 @@
     <string name="invite_code_missing">Generating…</string>
     <string name="invite_copied">Code copied</string>
     <string name="invite_copy_code">Copy code</string>
-    <string name="invite_status_active">Active — ready for future crypto rewards</string>
+    <string name="invite_status_active">Κωδικός πρόσκλησης μόνο για αυτή τη συσκευή — οι ανταμοιβές δεν είναι ενεργές</string>
     <string name="invite_share_count_label">Invites shared: %1$d</string>
     <string name="invite_redeem_title">Enter invite code</string>
     <string name="invite_redeem_hint">e.g. MHC-7K9Q2P</string>
@@ -963,5 +963,6 @@
     <string name="workspace_tools_subtitle">Επιτρέψτε στον βοηθό να αναζητά, να διαβάζει και να χαρτογραφεί τα ιδιωτικά αρχεία του χώρου εργασίας σας (μόνο ανάγνωση, δεν φεύγει ποτέ από τη συσκευή).</string>
     <string name="skills_title">Δεξιότητες</string>
     <string name="skills_subtitle">Προαιρετικά πακέτα οδηγιών που διαμορφώνουν τον τρόπο απάντησης του βοηθού.</string>
-    <string name="vps_plan_destructive_approve_step">Έγκριση καταστροφικού βήματος {step}</string>
+    <string name="vps_plan_destructive_approve_step">Έγκριση καταστροφικού βήματος %1$d</string>
+    <string name="release_signing_vault_hint">Για να κρατήσετε ένα κλειδί και τους κωδικούς του σε αυτό το τηλέφωνο, εισαγάγετέ το στο Αποθετήριο Κλειδιών Υπογραφής παρακάτω.</string>
 </resources>

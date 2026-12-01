@@ -49,7 +49,8 @@ fun TelegramSettingsSection() {
     val clipboard = LocalClipboardManager.current
 
     var enabled by remember { mutableStateOf(settings.enabled) }
-    var token by rememberSaveable { mutableStateOf("") }
+    // Secret: must not enter the saved-state Bundle.
+    var token by remember { mutableStateOf("") }
     var tokenConfigured by remember { mutableStateOf(settings.hasToken()) }
     var pairingCode by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }

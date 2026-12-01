@@ -644,7 +644,7 @@
     <string name="invite_code_missing">Generating…</string>
     <string name="invite_copied">Code copied</string>
     <string name="invite_copy_code">Copy code</string>
-    <string name="invite_status_active">Active — ready for future crypto rewards</string>
+    <string name="invite_status_active">Код приглашения только для этого устройства — награды не активны</string>
     <string name="invite_share_count_label">Invites shared: %1$d</string>
     <string name="invite_redeem_title">Enter invite code</string>
     <string name="invite_redeem_hint">e.g. MHC-7K9Q2P</string>
@@ -691,5 +691,6 @@
     <string name="workspace_tools_subtitle">Позволяет ассистенту искать, читать и картировать файлы вашей личной рабочей области (только чтение, никогда не покидает устройство).</string>
     <string name="skills_title">Навыки</string>
     <string name="skills_subtitle">Необязательные пакеты инструкций, определяющие, как ассистент отвечает.</string>
-    <string name="vps_plan_destructive_approve_step">Одобрить разрушительный шаг {step}</string>
+    <string name="vps_plan_destructive_approve_step">Одобрить разрушительный шаг %1$d</string>
+    <string name="release_signing_vault_hint">Чтобы сохранить ключ и его пароли на этом телефоне, импортируйте его в Хранилище ключей подписи ниже.</string>
 </resources>

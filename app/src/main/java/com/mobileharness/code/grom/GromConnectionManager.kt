@@ -71,8 +71,18 @@ class GromConnectionManager(
 
     fun setBaseUrl(raw: String) {
         val normalized = runCatching { GromConnectClient.normalizeBaseUrl(raw) }.getOrNull() ?: return
+        // Refuse to persist a cleartext URL to a remote host: the app's HTTP policy allows plain
+        // HTTP only for local/private addresses, and GROM sends credentials and prompts.
+        GromUrlPolicy.rejectionMessage(normalized)?.let { reason ->
+            _snapshot.value = _snapshot.value.copy(message = reason)
+            return
+        }
         val cfg = configStore.load()
-        if (cfg.baseUrl == normalized) return
+        if (cfg.baseUrl == normalized) {
+            // Clear a rejection message left over from an earlier attempt.
+            if (_snapshot.value.message != null) _snapshot.value = _snapshot.value.copy(message = null)
+            return
+        }
         configStore.save(cfg.copy(baseUrl = normalized))
         epoch++
         client = null
@@ -212,6 +222,15 @@ class GromConnectionManager(
     }
 
     private fun doConnect(cfg: GromConfig): GromConnectionSnapshot {
+        // Also covers a URL saved by an older build before the cleartext policy existed.
+        GromUrlPolicy.rejectionMessage(cfg.baseUrl)?.let { reason ->
+            return GromConnectionSnapshot(
+                phase = GromPhase.ERROR,
+                baseUrl = cfg.baseUrl,
+                enabled = true,
+                message = reason,
+            )
+        }
         return try {
             val c = clientFactory(cfg.baseUrl)
             client = c

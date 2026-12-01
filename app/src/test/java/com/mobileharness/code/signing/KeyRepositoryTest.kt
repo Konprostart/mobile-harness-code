@@ -264,4 +264,195 @@ class KeyRepositoryTest {
             assertTrue("$alias must sign", outcome.report.verified)
         }
     }
+
+    // ---------------------------------------------------------------- B1 / B11 / B3
+
+    /** Builds a real JKS with two private-key entries protected by different key passwords. */
+    private fun multiAliasKeystore(dir: File): Triple<File, SigningIdentity, SigningIdentity> {
+        val (_, idA) = Fixtures.identity(dir, alias = "alias-a", password = "key-pass-a-1")
+        val (_, idB) = Fixtures.identity(dir, alias = "alias-b", password = "key-pass-b-1")
+        KeystoreTools.ensureProviders()
+        val storePassword = "store-password-1"
+        val jks = KeyStore.getInstance(KeystoreTools.TYPE_JKS, JksKeyStoreSpi.PROVIDER_NAME)
+        jks.load(null, storePassword.toCharArray())
+        jks.setKeyEntry("alias-a", idA.privateKey, "key-pass-a-1".toCharArray(), arrayOf(idA.certificate))
+        jks.setKeyEntry("alias-b", idB.privateKey, "key-pass-b-1".toCharArray(), arrayOf(idB.certificate))
+        val jksFile = File(dir, "multi-${System.nanoTime()}.jks")
+        FileOutputStream(jksFile).use { jks.store(it, storePassword.toCharArray()) }
+        return Triple(jksFile, idA, idB)
+    }
+
+    private fun importMultiAlias(repo: KeyRepository, dir: File): KeyRecord {
+        val (file, _, _) = multiAliasKeystore(dir)
+        return repo.importKeystore(
+            KeyImportRequest(
+                sourceFile = file,
+                displayName = "multi alias",
+                storePassword = "store-password-1".toCharArray(),
+                keyPasswords = mapOf(
+                    "alias-a" to "key-pass-a-1".toCharArray(),
+                    "alias-b" to "key-pass-b-1".toCharArray(),
+                ),
+            )
+        )
+    }
+
+    @Test
+    fun `B1 multi-alias keystore survives backup and restore with per-alias key passwords`() {
+        val work = Fixtures.tempDir("b1-multi")
+        val original = KeyRepository(File(work, "vault-a"), Fixtures.FakeCipher(keyId = "device-a"))
+        val record = importMultiAlias(original, work)
+        assertEquals(listOf("alias-a", "alias-b"), record.aliases)
+
+        // The backup must accept the keystore (verification uses the per-alias passwords) ...
+        val backupFile = File(work, "multi.sgnbak")
+        BackupManager.write(
+            backupFile,
+            "backup-passphrase-1".toCharArray(),
+            original.backupEntries(listOf(record)),
+        )
+        assertTrue(backupFile.exists())
+
+        // ... and restoring onto a fresh install must reproduce a fully usable keystore.
+        val fresh = KeyRepository(File(work, "vault-b"), Fixtures.FakeCipher(keyId = "device-b"))
+        val summary = BackupManager.read(backupFile, "backup-passphrase-1".toCharArray())
+        val restored = fresh.restore(summary.keys).single()
+
+        assertEquals(record.fingerprintSha256, restored.fingerprintSha256)
+        assertEquals(listOf("alias-a", "alias-b"), restored.aliases)
+        for (alias in listOf("alias-a", "alias-b")) {
+            val identity = fresh.resolveIdentity(restored, alias)
+            val outcome = SigningEngine.signApk(
+                Fixtures.apkFile(work, "restored-$alias.apk"),
+                File(work, "restored-$alias-signed.apk"),
+                SigningIdentity(alias, identity.privateKey, identity.certificates),
+                SchemeOptions(),
+                minSdk = 26,
+            )
+            assertTrue("$alias must still sign after a backup/restore", outcome.report.verified)
+        }
+    }
+
+    @Test
+    fun `B1 the repository index never stores a password in clear text`() {
+        val work = Fixtures.tempDir("b1-index")
+        val repo = KeyRepository(File(work, "vault"), Fixtures.FakeCipher())
+        importMultiAlias(repo, work)
+        repo.createGenerated(spec(password = "another-secret-9"), "generated")
+
+        val indexText = File(File(work, "vault"), "index.properties").readText(Charsets.ISO_8859_1)
+        for (secret in listOf("store-password-1", "key-pass-a-1", "key-pass-b-1", "another-secret-9")) {
+            assertFalse("index.properties must not contain \"$secret\"", indexText.contains(secret))
+        }
+    }
+
+    @Test
+    fun `B11 a failed restore leaves no orphan keystore files behind`() {
+        val work = Fixtures.tempDir("b11-rollback")
+        val source = KeyRepository(File(work, "vault-a"), Fixtures.FakeCipher())
+        val good = source.createGenerated(spec(alias = "first", password = "first-pass-1"), "first")
+        val second = source.createGenerated(spec(alias = "second", password = "second-pass-1"), "second")
+        val entries = source.backupEntries(listOf(good, second))
+
+        val fresh = KeyRepository(File(work, "vault-b"), Fixtures.FakeCipher())
+        // Corrupt only the *second* entry: the first one is already written when it fails.
+        val broken = listOf(entries[0], entries[1].copy(fingerprintSha256 = "AA:BB:CC"))
+        try {
+            fresh.restore(broken)
+            fail("Expected the restore to fail")
+        } catch (_: KeystoreException) {
+            // expected
+        }
+        assertTrue("no record may be registered", fresh.list().isEmpty())
+        val stores = File(File(work, "vault-b"), "stores")
+        assertEquals(
+            "a failed restore must not leave orphan keystores behind",
+            0,
+            stores.listFiles()?.size ?: 0,
+        )
+    }
+
+    @Test
+    fun `B3 unlocking with wrong passwords changes nothing`() {
+        val work = Fixtures.tempDir("b3-unlock-wrong")
+        val repo = KeyRepository(work, Fixtures.FakeCipher())
+        val record = repo.createGenerated(spec(), "keep me")
+        val before = File(work, "index.properties").readText()
+
+        try {
+            repo.setPasswords(record.id, "not-the-password".toCharArray(), emptyMap())
+            fail("Expected a wrong password to be rejected")
+        } catch (e: KeystoreException) {
+            assertEquals(KeystoreExceptionCodes.WRONG_STORE_PASSWORD, e.code)
+        }
+        assertEquals("a rejected unlock must not rewrite the index", before, File(work, "index.properties").readText())
+        assertNotNull(repo.resolveIdentity(record))
+    }
+
+    @Test
+    fun `B3 re-import repairs a damaged keystore without creating a duplicate record`() {
+        val work = Fixtures.tempDir("b3-reimport")
+        val sourceDir = File(work, "source").apply { mkdirs() }
+        val (original, _) = Fixtures.identity(sourceDir, alias = "repair", password = "repair-pass-1")
+        val repo = KeyRepository(File(work, "vault"), Fixtures.FakeCipher())
+        val record = repo.importKeystore(
+            KeyImportRequest(original, "repair me", "repair-pass-1".toCharArray())
+        )
+
+        // Simulate a lost/corrupt stored copy.
+        val stored = repo.keystoreFile(record)
+        stored.writeBytes(ByteArray(32) { 0x00 })
+
+        val repaired = repo.reimportKeystore(
+            record.id,
+            KeyImportRequest(original, "", "repair-pass-1".toCharArray()),
+        )
+
+        assertEquals(record.id, repaired.id)
+        assertEquals(record.fingerprintSha256, repaired.fingerprintSha256)
+        assertEquals("the record must not be duplicated", 1, repo.list().size)
+        assertEquals("no staging leftovers", 1, File(work, "vault/stores").listFiles()?.size)
+        assertNotNull(repo.resolveIdentity(repaired))
+    }
+
+    @Test
+    fun `B3 re-import refuses a different key`() {
+        val work = Fixtures.tempDir("b3-reimport-mismatch")
+        val sourceDir = File(work, "source").apply { mkdirs() }
+        val (first, _) = Fixtures.identity(sourceDir, alias = "key-one", password = "first-pass-1")
+        val (other, _) = Fixtures.identity(sourceDir, alias = "key-two", password = "other-pass-1")
+        val repo = KeyRepository(File(work, "vault"), Fixtures.FakeCipher())
+        val record = repo.importKeystore(KeyImportRequest(first, "one", "first-pass-1".toCharArray()))
+
+        try {
+            repo.reimportKeystore(
+                record.id,
+                KeyImportRequest(other, "", "other-pass-1".toCharArray()),
+            )
+            fail("Expected the mismatched key to be rejected")
+        } catch (e: KeystoreException) {
+            assertEquals(KeystoreExceptionCodes.REIMPORT_MISMATCH, e.code)
+        }
+        assertEquals(1, repo.list().size)
+        assertNotNull("the original key must remain usable", repo.resolveIdentity(record))
+    }
+
+    @Test
+    fun `B6 a missing device key stops key creation instead of storing a secret`() {
+        val work = Fixtures.tempDir("b6-locked-create")
+        val repo = KeyRepository(work, Fixtures.FakeCipher().apply { available = false })
+
+        try {
+            repo.createGenerated(spec(), "no vault")
+            fail("Expected VaultLockedException")
+        } catch (_: VaultLockedException) {
+            // expected: the password can never be stored in clear text
+        }
+        assertTrue(repo.list().isEmpty())
+        assertEquals(
+            "no keystore file may survive when its password cannot be encrypted",
+            0,
+            File(work, "stores").listFiles()?.size ?: 0,
+        )
+    }
 }

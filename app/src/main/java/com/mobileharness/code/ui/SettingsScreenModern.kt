@@ -144,7 +144,7 @@ import com.mobileharness.code.ui.theme.AppThemeMode
 import com.mobileharness.code.ui.theme.PocketOrange
 import kotlinx.coroutines.launch
 
-private enum class SettingsSection { APPEARANCE, LANGUAGE, TOOLS, RUNTIME, DIAGNOSTICS, DEVELOPER_TOOLS, ACCOUNT, BACKUP, UPDATE_CHANNEL, UPDATES, GRADLE_MEMORY, RELEASE_SIGNING, SIGNING_VAULT, CLOUD_BACKUP, SERVER_SYNC, TELEGRAM, SIDEKICK, MCP_SERVERS, ECO_MODE, AUTO_PROMPT, AUTO_PROMPT_LIBRARY, TOKEN_COST_MANAGER, SKILLS_PLUGINS, VOICE, DEVICE_CONTROL, MULTI_AGENT, RESEARCH, MODEL_ROTATION, RAG, SSH, SHARE_INVITE, GROM }
+private enum class SettingsSection { APPEARANCE, LANGUAGE, TOOLS, RUNTIME, DIAGNOSTICS, DEVELOPER_TOOLS, ACCOUNT, BACKUP, UPDATES, GRADLE_MEMORY, RELEASE_SIGNING, SIGNING_VAULT, CLOUD_BACKUP, SERVER_SYNC, TELEGRAM, SIDEKICK, MCP_SERVERS, ECO_MODE, AUTO_PROMPT, AUTO_PROMPT_LIBRARY, TOKEN_COST_MANAGER, SKILLS_PLUGINS, VOICE, DEVICE_CONTROL, MULTI_AGENT, RESEARCH, MODEL_ROTATION, RAG, SSH, SHARE_INVITE, GROM }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -639,7 +639,16 @@ fun SettingsScreen(
                         expanded = expanded == SettingsSection.SIGNING_VAULT,
                         onClick = { toggle(SettingsSection.SIGNING_VAULT) },
                     ) {
-                        SigningVaultSettings(state = state.signingVault, actions = signingVaultActions)
+                        // B10: deleting a key can break project bindings, so pass the reference
+                        // counts down so the confirmation dialog can list them.
+                        SigningVaultSettings(
+                            state = state.signingVault,
+                            actions = signingVaultActions,
+                            boundProjectsByKeyId = state.projects
+                                .flatMap { project -> project.signingKeyIds }
+                                .groupingBy { it }
+                                .eachCount(),
+                        )
                     }
                 }
             }
@@ -653,7 +662,11 @@ fun SettingsScreen(
                         expanded = expanded == SettingsSection.CLOUD_BACKUP,
                         onClick = { toggle(SettingsSection.CLOUD_BACKUP) },
                     ) {
-                        SigningCloudBackupSettings(state = state.signingCloud, actions = signingCloudBackupActions)
+                        SigningCloudBackupSettings(
+                            state = state.signingCloud,
+                            actions = signingCloudBackupActions,
+                            vaultKeyCount = state.signingVault.keys.size,
+                        )
                     }
                 }
             }

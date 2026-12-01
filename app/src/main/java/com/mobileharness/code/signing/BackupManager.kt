@@ -20,7 +20,59 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
-class BackupException(message: String, cause: Throwable? = null) : Exception(message, cause)
+/**
+ * Expected, user-facing backup problem.
+ *
+ * [code] is a stable, non-localised identifier (see [BackupExceptionCodes]) so the UI can show a
+ * translated, actionable message instead of the raw internal text. [message] is diagnostics only:
+ * it is never rendered, so it may stay in any language.
+ *
+ * [code] is deliberately **required**: a throw site without a code would fall back to generic text
+ * in the UI, which is precisely the defect (B15) this design prevents.
+ */
+class BackupException(
+    message: String,
+    cause: Throwable? = null,
+    val code: String,
+) : Exception(message, cause)
+
+/** Stable identifiers for the backup failures the UI knows how to explain. */
+object BackupExceptionCodes {
+    const val NO_KEYS = "no_keys"
+    const val NO_BACKUPS = "no_backups"
+    const val WEAK_PASSPHRASE = "weak_passphrase"
+    const val WRONG_PASSPHRASE = "wrong_passphrase"
+    const val INVALID_BACKUP = "invalid_backup"
+    const val MISSING_FILE = "missing_file"
+    const val NOT_A_BACKUP = "not_a_backup"
+    const val UNSUPPORTED_VERSION = "unsupported_version"
+    const val TOO_LARGE = "too_large"
+
+    /** The file was written but could not be read back and validated. */
+    const val VERIFY_FAILED = "verify_failed"
+
+    /** This device cannot provide the cryptography a backup needs. */
+    const val ENCRYPTION_UNSUPPORTED = "encryption_unsupported"
+
+    /** A project backup was requested while no signing key is bound to the project. */
+    const val NO_PROJECT_KEY = "no_project_key"
+
+    /** No project backup exists in the configured storage yet. */
+    const val NO_PROJECT_BACKUPS = "no_project_backups"
+
+    /** The selected file is not a Mobile Harness project backup. */
+    const val NOT_A_PROJECT_BACKUP = "not_a_project_backup"
+
+    /** Only used if a future throw site genuinely cannot be classified. */
+    const val OTHER = "other"
+
+    /** Every code a [BackupException] may carry; used to prove the UI maps all of them. */
+    val ALL: List<String> = listOf(
+        NO_KEYS, NO_BACKUPS, WEAK_PASSPHRASE, WRONG_PASSPHRASE, INVALID_BACKUP, MISSING_FILE,
+        NOT_A_BACKUP, UNSUPPORTED_VERSION, TOO_LARGE, VERIFY_FAILED, ENCRYPTION_UNSUPPORTED,
+        NO_PROJECT_KEY, NO_PROJECT_BACKUPS, NOT_A_PROJECT_BACKUP, OTHER,
+    )
+}
 
 /** One keystore inside a backup archive. */
 data class BackupEntry(
@@ -90,9 +142,14 @@ object BackupManager {
         entries: List<BackupEntry>,
         verifyAfterWrite: Boolean = true,
     ) {
-        if (entries.isEmpty()) throw BackupException("Nema ključeva za backup.")
+        if (entries.isEmpty()) {
+            throw BackupException("Nema ključeva za backup.", code = BackupExceptionCodes.NO_KEYS)
+        }
         if (passphrase.size < MIN_PASSPHRASE_LENGTH) {
-            throw BackupException("Backup lozinka mora imati najmanje $MIN_PASSPHRASE_LENGTH karaktera.")
+            throw BackupException(
+                "Backup lozinka mora imati najmanje $MIN_PASSPHRASE_LENGTH karaktera.",
+                code = BackupExceptionCodes.WEAK_PASSPHRASE,
+            )
         }
         val salt = ByteArray(SALT_BYTES).also { SecureRandom().nextBytes(it) }
         val iv = ByteArray(IV_BYTES).also { SecureRandom().nextBytes(it) }
@@ -116,7 +173,10 @@ object BackupManager {
         if (verifyAfterWrite) {
             val check = read(file, passphrase, verifyKeys = true)
             if (check.keys.size != entries.size) {
-                throw BackupException("Backup nije moguće pročitati nakon snimanja.")
+                throw BackupException(
+                    "Backup nije moguće pročitati nakon snimanja.",
+                    code = BackupExceptionCodes.VERIFY_FAILED,
+                )
             }
         }
     }
@@ -133,28 +193,48 @@ object BackupManager {
         verifyKeys: Boolean = true,
         tempDir: File? = null,
     ): BackupSummary {
-        if (!file.exists()) throw BackupException("Backup fajl ne postoji.")
+        if (!file.exists()) {
+            throw BackupException(
+                "Backup fajl ne postoji.",
+                code = BackupExceptionCodes.MISSING_FILE,
+            )
+        }
         if (file.length() > MAX_BACKUP_BYTES) {
-            throw BackupException("Backup fajl je prevelik (više od ${MAX_BACKUP_BYTES / (1024 * 1024)} MB).")
+            throw BackupException(
+                "Backup fajl je prevelik (više od ${MAX_BACKUP_BYTES / (1024 * 1024)} MB).",
+                code = BackupExceptionCodes.TOO_LARGE,
+            )
         }
         val bytes = file.readBytes()
         if (bytes.size < MAGIC.size + 1 + SALT_BYTES + 4 + IV_BYTES + 16) {
-            throw BackupException("Fajl je previše mali da bi bio Mobile Harness backup.")
+            throw BackupException(
+                "Fajl je previše mali da bi bio Mobile Harness backup.",
+                code = BackupExceptionCodes.NOT_A_BACKUP,
+            )
         }
         val magic = bytes.copyOfRange(0, MAGIC.size)
         if (!magic.contentEquals(MAGIC)) {
-            throw BackupException("Fajl nije Mobile Harness backup.")
+            throw BackupException(
+                "Fajl nije Mobile Harness backup.",
+                code = BackupExceptionCodes.NOT_A_BACKUP,
+            )
         }
         var offset = MAGIC.size
         val version = bytes[offset].toInt() and 0xFF
         offset += 1
         if (version != FORMAT_VERSION) {
-            throw BackupException("Nepodržana verzija backup formata ($version).")
+            throw BackupException(
+                "Nepodržana verzija backup formata ($version).",
+                code = BackupExceptionCodes.UNSUPPORTED_VERSION,
+            )
         }
         val salt = bytes.copyOfRange(offset, offset + SALT_BYTES); offset += SALT_BYTES
         val iterations = bytesToInt(bytes, offset); offset += 4
         if (iterations < 10_000 || iterations > 5_000_000) {
-            throw BackupException("Backup header je oštećen (neispravan broj iteracija).")
+            throw BackupException(
+                "Backup header je oštećen (neispravan broj iteracija).",
+                code = BackupExceptionCodes.INVALID_BACKUP,
+            )
         }
         val iv = bytes.copyOfRange(offset, offset + IV_BYTES); offset += IV_BYTES
         val ciphertext = bytes.copyOfRange(offset, bytes.size)
@@ -164,19 +244,32 @@ object BackupManager {
             cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BITS, iv))
             cipher.doFinal(ciphertext)
         } catch (e: AEADBadTagException) {
-            throw BackupException("Pogrešna backup lozinka ili je backup oštećen.", e)
+            throw BackupException(
+                "Pogrešna backup lozinka ili je backup oštećen.",
+                e,
+                BackupExceptionCodes.WRONG_PASSPHRASE,
+            )
         } catch (e: Throwable) {
-            throw BackupException("Backup nije moguće dešifrovati: ${e.message}", e)
+            throw BackupException(
+                "Backup nije moguće dešifrovati: ${e.message}",
+                e,
+                BackupExceptionCodes.INVALID_BACKUP,
+            )
         }
         val archive = readZip(plaintext)
         val manifest = archive[MANIFEST]?.let { parseManifest(it) }
-            ?: throw BackupException("Backup nema manifest.")
+            ?: throw BackupException("Backup nema manifest.", code = BackupExceptionCodes.INVALID_BACKUP)
         val keys = manifest.keys.map { entry ->
             val data = archive[entry.fileName]
-                ?: throw BackupException("Backup ne sadrži fajl ${entry.fileName}.")
+                ?: throw BackupException(
+                    "Backup ne sadrži fajl ${entry.fileName}.",
+                    code = BackupExceptionCodes.INVALID_BACKUP,
+                )
             entry.toBackupEntry(data)
         }
-        if (keys.isEmpty()) throw BackupException("Backup ne sadrži nijedan ključ.")
+        if (keys.isEmpty()) {
+            throw BackupException("Backup ne sadrži nijedan ključ.", code = BackupExceptionCodes.NO_KEYS)
+        }
 
         if (verifyKeys) {
             verifyKeyEntries(keys, tempDir ?: file.parentFile ?: File("."))
@@ -190,7 +283,7 @@ object BackupManager {
      * applies its own encryption around the whole project (source + keys) in one pass.
      */
     fun encodeKeysArchive(entries: List<BackupEntry>): ByteArray {
-        if (entries.isEmpty()) throw BackupException("Nema ključeva za backup.")
+        if (entries.isEmpty()) throw BackupException("Nema ključeva za backup.", code = BackupExceptionCodes.NO_KEYS)
         return buildZip(entries)
     }
 
@@ -206,13 +299,16 @@ object BackupManager {
     ): List<BackupEntry> {
         val archive = readZip(bytes)
         val manifest = archive[MANIFEST]?.let { parseManifest(it) }
-            ?: throw BackupException("Backup nema manifest.")
+            ?: throw BackupException("Backup nema manifest.", code = BackupExceptionCodes.INVALID_BACKUP)
         val keys = manifest.keys.map { entry ->
             val data = archive[entry.fileName]
-                ?: throw BackupException("Backup ne sadrži fajl ${entry.fileName}.")
+                ?: throw BackupException(
+                    "Backup ne sadrži fajl ${entry.fileName}.",
+                    code = BackupExceptionCodes.INVALID_BACKUP,
+                )
             entry.toBackupEntry(data)
         }
-        if (keys.isEmpty()) throw BackupException("Backup ne sadrži nijedan ključ.")
+        if (keys.isEmpty()) throw BackupException("Backup ne sadrži nijedan ključ.", code = BackupExceptionCodes.NO_KEYS)
         if (verifyKeys) verifyKeyEntries(keys, tempDir ?: File("."))
         return keys
     }
@@ -226,10 +322,19 @@ object BackupManager {
             try {
                 temp.writeBytes(entry.keystoreBytes)
                 try {
-                    KeystoreTools.verifyKeystore(temp, entry.storePassword, entry.fingerprintSha256)
+                    // Each alias may be protected by its own password, so the per-alias passwords
+                    // from the manifest must be used; the store password alone is not enough.
+                    KeystoreTools.verifyKeystore(
+                        temp,
+                        entry.storePassword,
+                        entry.fingerprintSha256,
+                        entry.keyPasswords,
+                    )
                 } catch (e: KeystoreException) {
                     throw BackupException(
-                        "Backup nije ispravan (${entry.displayName}): ${e.message}", e
+                        "Backup nije ispravan (${entry.displayName}): ${e.message}",
+                        e,
+                        BackupExceptionCodes.INVALID_BACKUP,
                     )
                 }
             } finally {
@@ -304,7 +409,10 @@ object BackupManager {
                 while (entry != null) {
                     count++
                     if (count > MAX_ZIP_ENTRIES) {
-                        throw BackupException("Backup sadrži previše stavki (više od $MAX_ZIP_ENTRIES).")
+                        throw BackupException(
+                            "Backup sadrži previše stavki (više od $MAX_ZIP_ENTRIES).",
+                            code = BackupExceptionCodes.INVALID_BACKUP,
+                        )
                     }
                     val name = entry.name
                     requireSafeMemberName(name)
@@ -317,15 +425,21 @@ object BackupManager {
         } catch (e: BackupException) {
             throw e
         } catch (e: Throwable) {
-            throw BackupException("Sadržaj backup-a je oštećen: ${e.message}", e)
+            throw BackupException(
+                "Sadržaj backup-a je oštećen: ${e.message}",
+                e,
+                BackupExceptionCodes.INVALID_BACKUP,
+            )
         }
         return result
     }
 
     private fun requireSafeMemberName(name: String) {
-        if (name.isBlank()) throw BackupException("Backup sadrži prazno ime stavke.")
+        if (name.isBlank()) {
+            throw BackupException("Backup sadrži prazno ime stavke.", code = BackupExceptionCodes.INVALID_BACKUP)
+        }
         if (name.startsWith("/") || name.contains("\\") || name.split('/').any { it == ".." }) {
-            throw BackupException("Backup sadrži sumnjivu putanju: $name")
+            throw BackupException("Backup sadrži sumnjivu putanju: $name", code = BackupExceptionCodes.INVALID_BACKUP)
         }
     }
 
@@ -338,7 +452,10 @@ object BackupManager {
             if (read <= 0) break
             total += read
             if (total > limit) {
-                throw BackupException("Stavka backup-a prelazi dozvoljenu veličinu ($limit bajtova).")
+                throw BackupException(
+                    "Stavka backup-a prelazi dozvoljenu veličinu ($limit bajtova).",
+                    code = BackupExceptionCodes.TOO_LARGE,
+                )
             }
             out.write(buffer, 0, read)
         }
@@ -350,30 +467,35 @@ object BackupManager {
         try {
             properties.load(ByteArrayInputStream(bytes))
         } catch (e: Throwable) {
-            throw BackupException("Manifest backup-a je neispravan.", e)
+            throw BackupException("Manifest backup-a je neispravan.", e, BackupExceptionCodes.INVALID_BACKUP)
         }
         if (properties.getProperty("format") != "signiffia-backup") {
-            throw BackupException("Manifest nije Mobile Harness backup.")
+            throw BackupException("Manifest nije Mobile Harness backup.", code = BackupExceptionCodes.NOT_A_BACKUP)
         }
         val count = properties.getProperty("count")?.toIntOrNull()
-            ?: throw BackupException("Manifest nema broj ključeva.")
-        if (count < 1 || count > 500) throw BackupException("Manifest ima neispravan broj ključeva.")
+            ?: throw BackupException("Manifest nema broj ključeva.", code = BackupExceptionCodes.INVALID_BACKUP)
+        if (count < 1 || count > 500) {
+            throw BackupException("Manifest ima neispravan broj ključeva.", code = BackupExceptionCodes.INVALID_BACKUP)
+        }
         val keys = (0 until count).map { index ->
             val p = "key.$index."
             fun required(name: String): String = properties.getProperty(p + name)
-                ?: throw BackupException("Manifest nema polje $name za ključ #$index.")
+                ?: throw BackupException(
+                    "Manifest nema polje $name za ključ #$index.",
+                    code = BackupExceptionCodes.INVALID_BACKUP,
+                )
             val aliases = unb64(required("aliases")).split("\u0000").filter { it.isNotEmpty() }
             val id = required("id")
             val storeType = required("type")
             val fileName = required("file")
             if (!id.matches(SAFE_ID)) {
-                throw BackupException("Backup sadrži neispravan ID ključa (#$index).")
+                throw BackupException("Backup sadrži neispravan ID ključa (#$index).", code = BackupExceptionCodes.INVALID_BACKUP)
             }
             if (storeType != KeystoreTools.TYPE_JKS && storeType != KeystoreTools.TYPE_PKCS12) {
-                throw BackupException("Backup sadrži nepodržan tip keystore-a (#$index).")
+                throw BackupException("Backup sadrži nepodržan tip keystore-a (#$index).", code = BackupExceptionCodes.INVALID_BACKUP)
             }
             if (fileName != "keystores/$id.keystore") {
-                throw BackupException("Backup sadrži neispravnu putanju keystore-a (#$index).")
+                throw BackupException("Backup sadrži neispravnu putanju keystore-a (#$index).", code = BackupExceptionCodes.INVALID_BACKUP)
             }
             ManifestKey(
                 id = id,
@@ -415,7 +537,7 @@ object BackupManager {
         val factory = try {
             SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
         } catch (e: Throwable) {
-            throw BackupException("Ovaj uređaj ne podržava PBKDF2-HMAC-SHA256.", e)
+            throw BackupException("Ovaj uređaj ne podržava PBKDF2-HMAC-SHA256.", e, BackupExceptionCodes.ENCRYPTION_UNSUPPORTED)
         }
         val spec = PBEKeySpec(passphrase, salt, iterations, 256)
         return try {
@@ -432,7 +554,7 @@ object BackupManager {
         val decoded = try {
             Base64.getDecoder().decode(value)
         } catch (e: Throwable) {
-            throw BackupException("Manifest sadrži neispravan zapis.", e)
+            throw BackupException("Manifest sadrži neispravan zapis.", e, BackupExceptionCodes.INVALID_BACKUP)
         }
         return String(decoded, StandardCharsets.UTF_8)
     }

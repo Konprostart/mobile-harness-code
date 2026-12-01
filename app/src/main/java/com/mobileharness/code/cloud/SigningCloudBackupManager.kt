@@ -1,6 +1,7 @@
 package com.mobileharness.code.cloud
 
 import com.mobileharness.code.signing.BackupException
+import com.mobileharness.code.signing.BackupExceptionCodes
 import com.mobileharness.code.signing.BackupManager
 import com.mobileharness.code.signing.BackupSummary
 import com.mobileharness.code.signing.KeyRepository
@@ -13,6 +14,11 @@ data class SigningBackupOutcome(
     val fingerprints: List<String>,
     val pruned: Int,
     val timestamp: Long,
+    /**
+     * Set when the upload succeeded but removing older versions did not. The new backup is safely
+     * stored either way, so this must not be reported as a failed backup.
+     */
+    val pruneError: String? = null,
 )
 
 /** Result of a successful cloud restore. */
@@ -45,13 +51,31 @@ class SigningCloudBackupManager(
         tempDir: File,
     ): SigningBackupOutcome {
         val entries = keyRepository.backupEntries(keyRepository.list())
-        if (entries.isEmpty()) throw BackupException("Nema ključeva za backup.")
+        if (entries.isEmpty()) {
+            throw BackupException("Nema ključeva za backup.", code = BackupExceptionCodes.NO_KEYS)
+        }
         val timestamp = clock()
         val name = "$BACKUP_PREFIX${fileNameFor(timestamp)}"
         val bytes = buildArchive(passphrase, entries, tempDir)
         provider.upload(name, bytes)
-        val pruned = prune(provider, keepVersions)
-        return SigningBackupOutcome(name, entries.size, entries.map { it.fingerprintSha256 }, pruned, timestamp)
+        // The backup is already stored at this point. Failing to remove older versions must not
+        // turn a successful backup into a reported failure (that would hide the copy we just saved
+        // and stop the "last backup" timestamp from being recorded).
+        var pruned = 0
+        var pruneError: String? = null
+        try {
+            pruned = prune(provider, keepVersions)
+        } catch (t: Throwable) {
+            pruneError = t.message ?: t::class.java.simpleName
+        }
+        return SigningBackupOutcome(
+            uploadedName = name,
+            keyCount = entries.size,
+            fingerprints = entries.map { it.fingerprintSha256 },
+            pruned = pruned,
+            timestamp = timestamp,
+            pruneError = pruneError,
+        )
     }
 
     fun restore(
@@ -60,7 +84,9 @@ class SigningCloudBackupManager(
         tempDir: File,
     ): SigningRestoreOutcome {
         val backups = listBackups(provider)
-        if (backups.isEmpty()) throw BackupException("U skladištu nema sačuvanih backup-a.")
+        if (backups.isEmpty()) {
+            throw BackupException("U skladištu nema sačuvanih backup-a.", code = BackupExceptionCodes.NO_BACKUPS)
+        }
         val newest = backups.first()
         val summary = readArchive(provider.download(newest.name), passphrase, tempDir)
         val restored = keyRepository.restore(summary.keys)

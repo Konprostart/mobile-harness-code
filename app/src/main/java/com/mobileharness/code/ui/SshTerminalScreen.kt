@@ -511,6 +511,8 @@ fun SshTerminalScreen(
                 Spacer(Modifier.width(8.dp))
                 Surface(
                     onClick = sendLine,
+                    // Nothing to send until the user has typed something: keeps the button honest.
+                    enabled = input.isNotBlank(),
                     shape = CircleShape,
                     color = Color(0xFF238636),
                     contentColor = Color.White,

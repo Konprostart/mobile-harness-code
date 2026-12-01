@@ -71,6 +71,7 @@ private const val MIN_PASSPHRASE = 8
 fun SigningCloudBackupSettings(
     state: SigningCloudUiState,
     actions: SigningCloudBackupActions,
+    vaultKeyCount: Int = 0,
 ) {
     val config = state.config
     var passphraseVisible by remember { mutableStateOf(false) }
@@ -101,6 +102,31 @@ fun SigningCloudBackupSettings(
         }
 
         if (config.enabled) {
+            if (vaultKeyCount == 0) {
+                // Cloud backup only encrypts what the vault already holds: say so instead of failing later.
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Warning, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            stringResource(R.string.signing_cloud_no_keys),
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            } else if (config.lastBackupKeyCount == 0) {
+                Text(
+                    stringResource(R.string.signing_cloud_vault_empty, vaultKeyCount),
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
             // Provider selection.
             Text(stringResource(R.string.signing_cloud_provider), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             state.providers.forEach { provider ->
@@ -219,7 +245,11 @@ fun SigningCloudBackupSettings(
 
             // Actions.
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = actions.backupNow, enabled = !state.busy, modifier = Modifier.weight(1f)) {
+                OutlinedButton(
+                    onClick = actions.backupNow,
+                    enabled = !state.busy && vaultKeyCount > 0,
+                    modifier = Modifier.weight(1f),
+                ) {
                     Text(stringResource(R.string.signing_cloud_backup_now), maxLines = 1)
                 }
                 OutlinedButton(onClick = actions.restore, enabled = !state.busy, modifier = Modifier.weight(1f)) {
@@ -231,13 +261,17 @@ fun SigningCloudBackupSettings(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.signing_cloud_connect), fontSize = 12.sp)
+                    Text(stringResource(R.string.signing_cloud_working), fontSize = 12.sp)
                 }
             }
         }
 
         state.message?.let {
-            Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+            Text(
+                it,
+                fontSize = 12.sp,
+                color = if (state.messageIsError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+            )
         }
     }
 }

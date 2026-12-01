@@ -104,6 +104,17 @@ class BackupManagerTest {
     }
 
     @Test
+    fun `writing a backup without keys reports the stable no-keys code`() {
+        val dir = Fixtures.tempDir("backup-none")
+        try {
+            BackupManager.write(File(dir, "b.sgnbak"), "long-enough-pass".toCharArray(), emptyList())
+            fail("Expected BackupException")
+        } catch (e: BackupException) {
+            assertEquals(BackupExceptionCodes.NO_KEYS, e.code)
+        }
+    }
+
+    @Test
     fun `short passphrase is refused`() {
         val dir = Fixtures.tempDir("backup-short")
         try {
@@ -111,6 +122,7 @@ class BackupManagerTest {
             fail("Expected BackupException")
         } catch (e: BackupException) {
             assertTrue(e.message!!.contains("najmanje"))
+            assertEquals(BackupExceptionCodes.WEAK_PASSPHRASE, e.code)
         }
     }
 
@@ -125,6 +137,86 @@ class BackupManagerTest {
             fail("Expected BackupException")
         } catch (e: BackupException) {
             assertTrue(e.message!!.contains("nije Mobile Harness backup"))
+        }
+    }
+
+    // ---------------------------------------------------------------- B1 / B8
+
+    @Test
+    fun `B8 a truncated backup file is rejected before it can be reported as success`() {
+        val dir = Fixtures.tempDir("b8-truncated")
+        val backup = File(dir, "b.sgnbak")
+        BackupManager.write(backup, "correct horse battery".toCharArray(), entries(dir, 1))
+        val bytes = backup.readBytes()
+        // A provider that cut the upload short: valid header, missing payload.
+        backup.writeBytes(bytes.copyOf(bytes.size / 2))
+
+        try {
+            BackupManager.read(backup, "correct horse battery".toCharArray())
+            fail("Expected BackupException")
+        } catch (e: BackupException) {
+            assertTrue(e.message!!.isNotBlank())
+        }
+    }
+
+    @Test
+    fun `B1 backup round trip keeps a different password per alias`() {
+        val dir = Fixtures.tempDir("b1-backup-multi")
+        val (_, idA) = Fixtures.identity(dir, alias = "alias-a", password = "key-pass-a-1")
+        val (_, idB) = Fixtures.identity(dir, alias = "alias-b", password = "key-pass-b-1")
+        KeystoreTools.ensureProviders()
+        val storePassword = "store-password-1"
+        val jks = java.security.KeyStore.getInstance(
+            KeystoreTools.TYPE_JKS,
+            JksKeyStoreSpi.PROVIDER_NAME,
+        )
+        jks.load(null, storePassword.toCharArray())
+        jks.setKeyEntry("alias-a", idA.privateKey, "key-pass-a-1".toCharArray(), arrayOf(idA.certificate))
+        jks.setKeyEntry("alias-b", idB.privateKey, "key-pass-b-1".toCharArray(), arrayOf(idB.certificate))
+        val source = File(dir, "multi.jks")
+        source.outputStream().use { jks.store(it, storePassword.toCharArray()) }
+
+        val entry = BackupEntry(
+            id = "multi1",
+            displayName = "Multi alias",
+            storeType = KeystoreTools.TYPE_JKS,
+            keystoreBytes = source.readBytes(),
+            storePassword = storePassword.toCharArray(),
+            primaryAlias = "alias-a",
+            aliases = listOf("alias-a", "alias-b"),
+            keyPasswords = mapOf(
+                "alias-a" to "key-pass-a-1".toCharArray(),
+                "alias-b" to "key-pass-b-1".toCharArray(),
+            ),
+            fingerprintSha256 = CertUtils.sha256Fingerprint(idA.certificate),
+            source = "imported",
+        )
+        val backup = File(Fixtures.tempDir("b1-backup-multi-out"), "multi.sgnbak")
+        // verifyAfterWrite = true exercises the per-alias verification on the way in.
+        BackupManager.write(backup, "correct horse battery".toCharArray(), listOf(entry))
+
+        val summary = BackupManager.read(backup, "correct horse battery".toCharArray())
+        val restored = summary.keys.single()
+        assertEquals(listOf("alias-a", "alias-b"), restored.aliases)
+        // Every alias opens with its own password, taken from the manifest.
+        val temp = File(dir, "restored-multi.keystore")
+        temp.writeBytes(restored.keystoreBytes)
+        val ks = KeystoreTools.load(temp, restored.storeType, restored.storePassword)
+        for (alias in restored.aliases) {
+            val (key, chain) = KeystoreTools.privateKey(
+                ks,
+                alias,
+                restored.keyPasswords[alias] ?: restored.storePassword,
+                restored.storePassword,
+            )
+            val outcome = SigningEngine.signApk(
+                Fixtures.apkFile(dir, "backup-$alias.apk"),
+                File(dir, "backup-$alias-signed.apk"),
+                SigningIdentity(alias, key, chain),
+                SchemeOptions(),
+                minSdk = 26,
+            )
+            assertTrue("$alias must sign after restore", outcome.report.verified)
         }
     }
 }

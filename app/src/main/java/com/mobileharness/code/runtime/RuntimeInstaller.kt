@@ -2038,10 +2038,11 @@ fi
                     entry.isSymbolicLink -> {
                         target.parentFile?.mkdirs()
                         if (target.exists() || java.nio.file.Files.isSymbolicLink(target.toPath())) target.delete()
-                        Os.symlink(entry.linkName, target.absolutePath)
+                        Os.symlink(ArchivePathGuard.safeSymlinkTarget(destination, target, entry.linkName), target.absolutePath)
                     }
                     entry.isLink -> {
                         target.parentFile?.mkdirs()
+                        ArchivePathGuard.clearSymlink(target)
                         val linkTarget = safeChild(destination, entry.linkName.removePrefix("./"))
                         if (linkTarget.exists()) {
                             linkTarget.inputStream().use { input -> FileOutputStream(target).use { input.copyTo(it) } }
@@ -2051,6 +2052,7 @@ fi
                     }
                     entry.isFile -> {
                         target.parentFile?.mkdirs()
+                        ArchivePathGuard.clearSymlink(target)
                         FileOutputStream(target).use { output -> tar.copyTo(output) }
                         runCatching { Os.chmod(target.absolutePath, entry.mode and 0b111111111) }
                     }
@@ -2060,6 +2062,7 @@ fi
         }
         deferredLinks.forEach { (target, linkTarget) ->
             require(linkTarget.isFile) { "Archive hard-link target is missing" }
+            ArchivePathGuard.clearSymlink(target)
             target.parentFile?.mkdirs()
             linkTarget.inputStream().use { input -> FileOutputStream(target).use { input.copyTo(it) } }
             runCatching { Os.chmod(target.absolutePath, android.system.Os.stat(linkTarget.absolutePath).st_mode) }
@@ -2081,10 +2084,11 @@ fi
                         entry.isSymbolicLink -> {
                             target.parentFile?.mkdirs()
                             if (target.exists() || java.nio.file.Files.isSymbolicLink(target.toPath())) target.delete()
-                            Os.symlink(entry.linkName, target.absolutePath)
+                            Os.symlink(ArchivePathGuard.safeSymlinkTarget(destination, target, entry.linkName), target.absolutePath)
                         }
                         entry.isLink -> {
                             target.parentFile?.mkdirs()
+                            ArchivePathGuard.clearSymlink(target)
                             val linkTarget = safeChild(destination, entry.linkName.removePrefix("./"))
                             if (linkTarget.exists()) {
                                 linkTarget.inputStream().use { input -> FileOutputStream(target).use { input.copyTo(it) } }
@@ -2094,6 +2098,7 @@ fi
                         }
                         entry.isFile -> {
                             target.parentFile?.mkdirs()
+                            ArchivePathGuard.clearSymlink(target)
                             FileOutputStream(target).use { output -> tar.copyTo(output) }
                             runCatching { Os.chmod(target.absolutePath, entry.mode and 0b111111111) }
                         }
@@ -2104,6 +2109,7 @@ fi
         }
         deferredLinks.forEach { (target, linkTarget) ->
             require(linkTarget.isFile) { "Archive hard-link target is missing" }
+            ArchivePathGuard.clearSymlink(target)
             target.parentFile?.mkdirs()
             linkTarget.inputStream().use { input -> FileOutputStream(target).use { input.copyTo(it) } }
             runCatching { Os.chmod(target.absolutePath, android.system.Os.stat(linkTarget.absolutePath).st_mode) }
@@ -2123,12 +2129,13 @@ fi
                         entry.isSymbolicLink -> {
                             target.parentFile?.mkdirs()
                             if (target.exists() || java.nio.file.Files.isSymbolicLink(target.toPath())) target.delete()
-                            Os.symlink(entry.linkName, target.absolutePath)
+                            Os.symlink(ArchivePathGuard.safeSymlinkTarget(destination, target, entry.linkName), target.absolutePath)
                         }
                         entry.isLink -> {
                             val relativeLink = entry.linkName.removePrefix("./").substringAfter('/', "")
                             val linkTarget = safeChild(destination, relativeLink)
                             target.parentFile?.mkdirs()
+                            ArchivePathGuard.clearSymlink(target)
                             if (linkTarget.exists()) {
                                 linkTarget.inputStream().use { input -> FileOutputStream(target).use { input.copyTo(it) } }
                             } else {
@@ -2137,6 +2144,7 @@ fi
                         }
                         entry.isFile -> {
                             target.parentFile?.mkdirs()
+                            ArchivePathGuard.clearSymlink(target)
                             FileOutputStream(target).use { output -> tar.copyTo(output) }
                             runCatching { Os.chmod(target.absolutePath, entry.mode and 0b111111111) }
                         }
@@ -2147,6 +2155,7 @@ fi
         }
         deferredLinks.forEach { (target, linkTarget) ->
             require(linkTarget.isFile) { "Node.js archive hard-link target is missing" }
+            ArchivePathGuard.clearSymlink(target)
             target.parentFile?.mkdirs()
             linkTarget.inputStream().use { input -> FileOutputStream(target).use { input.copyTo(it) } }
             runCatching { Os.chmod(target.absolutePath, android.system.Os.stat(linkTarget.absolutePath).st_mode) }

@@ -6,8 +6,10 @@ import com.mobileharness.code.model.AndroidTemplate
 import com.mobileharness.code.model.Project
 import com.mobileharness.code.model.ProjectKind
 import com.mobileharness.code.model.ProjectType
+import com.mobileharness.code.runtime.ReleaseWorkspaceGuard
 import com.mobileharness.code.signing.BackupEntry
 import com.mobileharness.code.signing.BackupException
+import com.mobileharness.code.signing.BackupExceptionCodes
 import com.mobileharness.code.signing.BackupManager
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -20,6 +22,29 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
+/**
+ * Collects the project files a backup deliberately refuses to upload.
+ *
+ * Private signing material and symlinks must never enter a backup (see
+ * [ReleaseWorkspaceGuard]), but silently dropping them leaves the user with a
+ * backup that is missing files they can see in the workspace. Every omission is
+ * therefore counted here and surfaced by the caller; only a bounded sample of
+ * paths is kept so a project with thousands of links cannot bloat the UI state.
+ */
+internal class BackupOmissions(private val sampleLimit: Int = 100) {
+    private val samples = mutableListOf<String>()
+
+    var total: Int = 0
+        private set
+
+    fun record(relativePath: String, reason: String) {
+        total++
+        if (samples.size < sampleLimit) samples += "$relativePath ($reason)"
+    }
+
+    fun samples(): List<String> = samples.toList()
+}
+
 /** Result of a successful per-project cloud backup. */
 data class ProjectBackupOutcome(
     val uploadedName: String,
@@ -28,6 +53,13 @@ data class ProjectBackupOutcome(
     val fingerprints: List<String>,
     val pruned: Int,
     val timestamp: Long,
+    /**
+     * How many workspace entries were intentionally left out of the archive.
+     * Zero means the backup is a faithful copy of the source tree.
+     */
+    val omittedCount: Int = 0,
+    /** A bounded sample of the omitted paths, already annotated with the reason. */
+    val omittedSamples: List<String> = emptyList(),
 )
 
 /** Result of a successful per-project cloud restore. */
@@ -66,10 +98,14 @@ class ProjectBackupManager(
         tempDir: File,
     ): ProjectBackupOutcome {
         requireMinPassphrase(passphrase)
-        if (keyEntries.isEmpty()) throw BackupException("Projekat nema sačuvan signing ključ za backup.")
+        if (keyEntries.isEmpty()) throw BackupException(
+            "Projekat nema sačuvan signing ključ za backup.",
+            code = BackupExceptionCodes.NO_PROJECT_KEY,
+        )
         val timestamp = clock()
         val name = "$PREFIX${project.slug}/backup-${timestamp}$SUFFIX"
-        val bytes = buildContainer(project, sourceRoot, keyEntries, passphrase, tempDir)
+        val omissions = BackupOmissions()
+        val bytes = buildContainer(project, sourceRoot, keyEntries, passphrase, tempDir, omissions)
         provider.upload(name, bytes)
         val pruned = prune(provider, project.slug, keepVersions)
         return ProjectBackupOutcome(
@@ -79,6 +115,8 @@ class ProjectBackupManager(
             fingerprints = keyEntries.map { it.fingerprintSha256 },
             pruned = pruned,
             timestamp = timestamp,
+            omittedCount = omissions.total,
+            omittedSamples = omissions.samples(),
         )
     }
 
@@ -90,7 +128,10 @@ class ProjectBackupManager(
         tempDir: File,
     ): ProjectRestoreOutcome {
         val backups = listBackups(provider, slug)
-        if (backups.isEmpty()) throw BackupException("U skladištu nema sačuvanih backup-a za ovaj projekat.")
+        if (backups.isEmpty()) throw BackupException(
+            "U skladištu nema sačuvanih backup-a za ovaj projekat.",
+            code = BackupExceptionCodes.NO_PROJECT_BACKUPS,
+        )
         val newest = backups.first()
         val bytes = provider.download(newest.name)
         tempDir.mkdirs()
@@ -111,7 +152,10 @@ class ProjectBackupManager(
         tempDir: File,
     ): List<BackupEntry> {
         val backups = listBackups(provider, slug)
-        if (backups.isEmpty()) throw BackupException("U skladištu nema sačuvanih backup-a za ovaj projekat.")
+        if (backups.isEmpty()) throw BackupException(
+            "U skladištu nema sačuvanih backup-a za ovaj projekat.",
+            code = BackupExceptionCodes.NO_PROJECT_BACKUPS,
+        )
         val newest = backups.first()
         val bytes = provider.download(newest.name)
         tempDir.mkdirs()
@@ -160,6 +204,7 @@ class ProjectBackupManager(
         keyEntries: List<BackupEntry>,
         passphrase: CharArray,
         tempDir: File,
+        omissions: BackupOmissions,
     ): ByteArray {
         tempDir.mkdirs()
         val file = File(tempDir, "project-backup-${System.nanoTime()}$SUFFIX")
@@ -169,7 +214,7 @@ class ProjectBackupManager(
                 ZipOutputStream(encrypted.buffered()).use { zip ->
                     writeManifest(zip, project, keyEntries.size)
                     writeKeys(zip, keyEntries)
-                    writeSource(zip, sourceRoot)
+                    writeSource(zip, sourceRoot, omissions)
                 }
             }
             return file.readBytes()
@@ -194,14 +239,23 @@ class ProjectBackupManager(
                 val plain = try {
                     BackupCrypto.openReader(raw, passphrase)
                 } catch (e: WrongBackupPasswordException) {
-                    throw BackupException("Pogrešna backup lozinka ili je backup oštećen.", e)
+                    throw BackupException(
+                        "Pogrešna backup lozinka ili je backup oštećen.",
+                        e,
+                        BackupExceptionCodes.WRONG_PASSPHRASE,
+                    )
                 }
                 ZipInputStream(plain.buffered()).use { zip ->
                     var entry = zip.nextEntry
                     var entries = 0
                     while (entry != null) {
                         entries++
-                        if (entries > MAX_ZIP_ENTRIES) throw BackupException("Backup sadrži previše stavki.")
+                        if (entries > MAX_ZIP_ENTRIES) {
+                            throw BackupException(
+                                "Backup sadrži previše stavki.",
+                                code = BackupExceptionCodes.INVALID_BACKUP,
+                            )
+                        }
                         val name = entry.name
                         requireSafeMemberName(name)
                         when {
@@ -221,10 +275,20 @@ class ProjectBackupManager(
         } catch (e: BackupException) {
             throw e
         } catch (e: Throwable) {
-            throw BackupException("Backup nije moguće pročitati: ${e.message}", e)
+            throw BackupException(
+                "Backup nije moguće pročitati: ${e.message}",
+                e,
+                BackupExceptionCodes.INVALID_BACKUP,
+            )
         }
-        val properties = manifest ?: throw BackupException("Backup nema manifest.")
-        val keysArchive = keysBytes ?: throw BackupException("Backup nema ključeve.")
+        val properties = manifest ?: throw BackupException(
+            "Backup nema manifest.",
+            code = BackupExceptionCodes.INVALID_BACKUP,
+        )
+        val keysArchive = keysBytes ?: throw BackupException(
+            "Backup nema ključeve.",
+            code = BackupExceptionCodes.NO_KEYS,
+        )
         val project = readProject(properties)
         // Fingerprint verification happens here; an invalid/corrupt key aborts the restore.
         val keys = BackupManager.decodeKeysArchive(keysArchive, verifyKeys = true, tempDir = tempDir)
@@ -256,9 +320,15 @@ class ProjectBackupManager(
     }
 
     private fun readProject(properties: Properties): Project {
-        if (properties.getProperty("format") != FORMAT) throw BackupException("Manifest nije Mobile Harness project backup.")
+        if (properties.getProperty("format") != FORMAT) throw BackupException(
+            "Manifest nije Mobile Harness project backup.",
+            code = BackupExceptionCodes.NOT_A_PROJECT_BACKUP,
+        )
         fun required(name: String): String = properties.getProperty(name)
-            ?: throw BackupException("Manifest nema polje $name.")
+            ?: throw BackupException(
+                "Manifest nema polje $name.",
+                code = BackupExceptionCodes.INVALID_BACKUP,
+            )
         val signingKeyIds = unb64(properties.getProperty("project.signingKeyIds") ?: "")
             .split("\u0000").filter { it.isNotEmpty() }
         return Project(
@@ -292,14 +362,34 @@ class ProjectBackupManager(
         zip.closeEntry()
     }
 
-    private fun writeSource(zip: ZipOutputStream, sourceRoot: File) {
+    private fun writeSource(zip: ZipOutputStream, sourceRoot: File, omissions: BackupOmissions) {
         val root = sourceRoot.canonicalFile
         root.walkTopDown()
-            .onEnter { dir -> !java.nio.file.Files.isSymbolicLink(dir.toPath()) }
-            .filter { file -> !java.nio.file.Files.isSymbolicLink(file.toPath()) }
+            .onEnter { dir ->
+                val relative = dir.relativeTo(root).invariantSeparatorsPath
+                val blocked = when {
+                    dir == root -> null
+                    java.nio.file.Files.isSymbolicLink(dir.toPath()) -> SYMLINK_REASON
+                    ReleaseWorkspaceGuard.isPrivateKeystorePath(relative) -> PRIVATE_KEY_REASON
+                    else -> null
+                }
+                if (blocked != null) omissions.record(relative, blocked)
+                blocked == null
+            }
             .forEach { file ->
                 if (file == root) return@forEach
                 val relative = file.relativeTo(root).invariantSeparatorsPath
+                // A symlink or a private signing key must never ride along inside a project
+                // backup, even if an older version left one in the workspace. Both are reported
+                // to the caller so the user knows exactly what the archive does not contain.
+                if (java.nio.file.Files.isSymbolicLink(file.toPath())) {
+                    omissions.record(relative, SYMLINK_REASON)
+                    return@forEach
+                }
+                if (ReleaseWorkspaceGuard.isPrivateKeystorePath(relative)) {
+                    omissions.record(relative, PRIVATE_KEY_REASON)
+                    return@forEach
+                }
                 if (file.isFile) {
                     zip.putNextEntry(ZipEntry(SOURCE_PREFIX + relative).apply { time = file.lastModified() })
                     file.inputStream().buffered().use { it.copyTo(zip) }
@@ -313,15 +403,31 @@ class ProjectBackupManager(
 
     private fun countSourceFiles(sourceRoot: File): Int {
         val root = sourceRoot.canonicalFile
-        return root.walkTopDown().count { it.isFile }
+        return root.walkTopDown()
+            .onEnter { dir ->
+                dir == root || (
+                    !java.nio.file.Files.isSymbolicLink(dir.toPath()) &&
+                        !ReleaseWorkspaceGuard.isPrivateKeystorePath(dir.relativeTo(root).invariantSeparatorsPath)
+                    )
+            }
+            .count {
+                it.isFile &&
+                    !java.nio.file.Files.isSymbolicLink(it.toPath()) &&
+                    !ReleaseWorkspaceGuard.isPrivateKeystorePath(it.relativeTo(root).invariantSeparatorsPath)
+            }
     }
 
     private fun writeSourceEntry(input: java.io.InputStream, targetDir: File, relative: String) {
         requireSafeMemberName(relative)
+        // Backups never contain a private keystore in the source tree; ignore one if it appears.
+        if (ReleaseWorkspaceGuard.isPrivateKeystorePath(relative)) return
         if (relative.isBlank() || relative.endsWith("/")) return
         val target = File(targetDir, relative).canonicalFile
         val root = targetDir.canonicalFile
-        if (!target.toPath().startsWith(root.toPath())) throw BackupException("Backup sadrži sumnjivu putanju: $relative")
+        if (!target.toPath().startsWith(root.toPath())) throw BackupException(
+                "Backup sadrži sumnjivu putanju: $relative",
+                code = BackupExceptionCodes.INVALID_BACKUP,
+            )
         target.parentFile?.mkdirs()
         FileOutputStream(target).use { out ->
             val buffer = ByteArray(64 * 1024)
@@ -330,16 +436,25 @@ class ProjectBackupManager(
                 val read = input.read(buffer)
                 if (read <= 0) break
                 total += read
-                if (total > MAX_SOURCE_ENTRY_BYTES) throw BackupException("Stavka backup-a prelazi dozvoljenu veličinu.")
+                if (total > MAX_SOURCE_ENTRY_BYTES) throw BackupException(
+                "Stavka backup-a prelazi dozvoljenu veličinu.",
+                code = BackupExceptionCodes.TOO_LARGE,
+            )
                 out.write(buffer, 0, read)
             }
         }
     }
 
     private fun requireSafeMemberName(name: String) {
-        if (name.isBlank()) throw BackupException("Backup sadrži prazno ime stavke.")
+        if (name.isBlank()) throw BackupException(
+            "Backup sadrži prazno ime stavke.",
+            code = BackupExceptionCodes.INVALID_BACKUP,
+        )
         if (name.startsWith("/") || name.contains("\\") || name.split('/').any { it == ".." }) {
-            throw BackupException("Backup sadrži sumnjivu putanju: $name")
+            throw BackupException(
+                "Backup sadrži sumnjivu putanju: $name",
+                code = BackupExceptionCodes.INVALID_BACKUP,
+            )
         }
     }
 
@@ -351,7 +466,10 @@ class ProjectBackupManager(
             val read = input.read(buffer)
             if (read <= 0) break
             total += read
-            if (total > limit) throw BackupException("Stavka backup-a prelazi dozvoljenu veličinu.")
+            if (total > limit) throw BackupException(
+                "Stavka backup-a prelazi dozvoljenu veličinu.",
+                code = BackupExceptionCodes.TOO_LARGE,
+            )
             out.write(buffer, 0, read)
         }
         return out.toByteArray()
@@ -359,7 +477,10 @@ class ProjectBackupManager(
 
     private fun requireMinPassphrase(passphrase: CharArray) {
         if (passphrase.size < BackupManager.MIN_PASSPHRASE_LENGTH) {
-            throw BackupException("Backup lozinka mora imati najmanje ${BackupManager.MIN_PASSPHRASE_LENGTH} karaktera.")
+            throw BackupException(
+            "Backup lozinka mora imati najmanje ${BackupManager.MIN_PASSPHRASE_LENGTH} karaktera.",
+            code = BackupExceptionCodes.WEAK_PASSPHRASE,
+        )
         }
     }
 
@@ -381,5 +502,9 @@ class ProjectBackupManager(
         private const val MAX_ZIP_ENTRIES = 200_000
         private const val MAX_KEYS_ZIP_BYTES = 64 * 1024 * 1024
         private const val MAX_SOURCE_ENTRY_BYTES = 512 * 1024 * 1024
+        /** Reported to the user for a file that looks like private signing material. */
+        const val PRIVATE_KEY_REASON = "private signing key"
+        /** Reported to the user for a link the backup refuses to follow. */
+        const val SYMLINK_REASON = "symbolic link"
     }
 }

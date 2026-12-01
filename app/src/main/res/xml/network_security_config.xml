@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
     <!--
-      Cleartext is permitted so self-hosted model servers on the local network or Tailscale work.
-      App code only allows http:// for local/private addresses (see network/LocalNetwork.kt);
-      every other provider URL must use HTTPS.
+      Cleartext is permitted at the platform level because Android cannot express private IP ranges
+      in this file, and self-hosted model servers on the LAN or Tailscale must keep working over
+      plain HTTP. The restriction is therefore enforced in code, where every HTTP client consults
+      network/LocalNetwork: model providers, MCP servers, voice, research, plugin sources, the local
+      format gateway, the browser guard and the GROM server URL (grom/GromUrlPolicy). A remote host
+      must use HTTPS.
     -->
     <base-config cleartextTrafficPermitted="true" />
 </network-security-config>

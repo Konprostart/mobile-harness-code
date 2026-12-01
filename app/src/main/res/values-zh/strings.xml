@@ -644,7 +644,7 @@
     <string name="invite_code_missing">Generating…</string>
     <string name="invite_copied">Code copied</string>
     <string name="invite_copy_code">Copy code</string>
-    <string name="invite_status_active">Active — ready for future crypto rewards</string>
+    <string name="invite_status_active">仅限本机的邀请码——奖励尚未开通</string>
     <string name="invite_share_count_label">Invites shared: %1$d</string>
     <string name="invite_redeem_title">Enter invite code</string>
     <string name="invite_redeem_hint">e.g. MHC-7K9Q2P</string>
@@ -691,5 +691,6 @@
     <string name="workspace_tools_subtitle">让助手搜索、读取和映射你的私人工作区文件（只读，绝不离开设备）。</string>
     <string name="skills_title">技能</string>
     <string name="skills_subtitle">可选的指令包，塑造助手的回答方式。</string>
-    <string name="vps_plan_destructive_approve_step">批准破坏性步骤 {step}</string>
+    <string name="vps_plan_destructive_approve_step">批准破坏性步骤 %1$d</string>
+    <string name="release_signing_vault_hint">要将密钥及其密码保存在此手机上，请将其导入下方的签名密钥保管库。</string>
 </resources>

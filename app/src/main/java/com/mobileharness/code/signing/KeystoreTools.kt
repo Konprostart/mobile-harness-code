@@ -25,8 +25,36 @@ import java.security.spec.ECGenParameterSpec
 import java.util.Date
 import java.util.Locale
 
+/**
+ * Stable, non-localised identifiers for the keystore failures the UI knows how to explain.
+ *
+ * The [KeystoreException] message stays in place for diagnostics and logs; the UI renders the
+ * localised text for [KeystoreException.code] instead, so no Serbian sentence ever reaches a user
+ * whose phone is in another language.
+ */
+object KeystoreExceptionCodes {
+    const val WRONG_STORE_PASSWORD = "wrong_store_password"
+    const val WRONG_KEY_PASSWORD = "wrong_key_password"
+    const val NOT_A_KEYSTORE = "not_a_keystore"
+    const val NO_PRIVATE_KEY = "no_private_key"
+    const val MISSING_FILE = "missing_file"
+    const val KEY_CERT_MISMATCH = "key_cert_mismatch"
+    const val FINGERPRINT_MISMATCH = "fingerprint_mismatch"
+    const val KEY_NOT_FOUND = "key_not_found"
+    const val INVALID_SPEC = "invalid_spec"
+    const val STORE_WRITE_FAILED = "store_write_failed"
+    const val DELETE_FAILED = "delete_failed"
+    const val REIMPORT_MISMATCH = "reimport_mismatch"
+    const val RESTORE_FAILED = "restore_failed"
+    const val OTHER = "other"
+}
+
 /** Thrown for expected, user-facing keystore problems. */
-class KeystoreException(message: String, cause: Throwable? = null) : Exception(message, cause)
+class KeystoreException(
+    message: String,
+    cause: Throwable? = null,
+    val code: String = KeystoreExceptionCodes.OTHER,
+) : Exception(message, cause)
 
 /** A single entry inside a keystore file. */
 data class KeyAliasInfo(
@@ -112,7 +140,12 @@ object KeystoreTools {
         val header = ByteArray(4)
         FileInputStream(file).use { input ->
             val read = input.read(header)
-            if (read < 4) throw KeystoreException("Fajl je prekratak da bi bio keystore.")
+            if (read < 4) {
+                throw KeystoreException(
+                    "Fajl je prekratak da bi bio keystore.",
+                    code = KeystoreExceptionCodes.NOT_A_KEYSTORE,
+                )
+            }
         }
         val magic = ((header[0].toLong() and 0xFF) shl 24) or
             ((header[1].toLong() and 0xFF) shl 16) or
@@ -133,7 +166,12 @@ object KeystoreTools {
      */
     fun load(file: File, type: String, password: CharArray): KeyStore {
         ensureProviders()
-        if (!file.exists()) throw KeystoreException("Keystore fajl ne postoji.")
+        if (!file.exists()) {
+            throw KeystoreException(
+                "Keystore fajl ne postoji.",
+                code = KeystoreExceptionCodes.MISSING_FILE,
+            )
+        }
         val candidateType = if (type == TYPE_JKS) TYPE_JKS else TYPE_PKCS12
         var last: Throwable? = null
         var first: Throwable? = null
@@ -157,7 +195,15 @@ object KeystoreTools {
             }
         }
         val error = last ?: first
-        throw KeystoreException(describeLoadFailure(error, candidateType), error)
+        throw KeystoreException(
+            describeLoadFailure(error, candidateType),
+            error,
+            if (isWrongPassword(error)) {
+                KeystoreExceptionCodes.WRONG_STORE_PASSWORD
+            } else {
+                KeystoreExceptionCodes.NOT_A_KEYSTORE
+            },
+        )
     }
 
     fun isWrongPassword(t: Throwable?): Boolean {
@@ -207,25 +253,35 @@ object KeystoreTools {
     /**
      * Loads the private key + certificate chain for [alias].
      *
-     * @param keyPassword password protecting the individual key entry; when it does not
-     *   work the store password is tried as well (PKCS12 shares both).
+     * @param keyPassword password protecting the individual key entry.
+     * @param storePassword optional fallback. Many JKS files protect every entry with the store
+     *   password, and PKCS12 usually shares one password for the whole store, so when
+     *   [keyPassword] does not open the entry [storePassword] is tried as well. The password that
+     *   actually worked is reported by [workingKeyPassword].
      */
     fun privateKey(
         ks: KeyStore,
         alias: String,
         keyPassword: CharArray,
+        storePassword: CharArray? = null,
     ): Pair<PrivateKey, List<X509Certificate>> {
         var last: Throwable? = null
-        for (password in listOf(keyPassword)) {
+        for (password in candidatePasswords(keyPassword, storePassword)) {
             try {
                 val key = ks.getKey(alias, password) as? PrivateKey
-                    ?: throw KeystoreException("Alijas \"$alias\" ne sadrži privatni ključ.")
+                    ?: throw KeystoreException(
+                        "Alijas \"$alias\" ne sadrži privatni ključ.",
+                        code = KeystoreExceptionCodes.NO_PRIVATE_KEY,
+                    )
                 val chain = ks.getCertificateChain(alias)
                     ?.mapNotNull { it as? X509Certificate }
                     .orEmpty()
                 val certs = if (chain.isEmpty()) {
                     (ks.getCertificate(alias) as? X509Certificate)?.let { listOf(it) }
-                        ?: throw KeystoreException("Alijas \"$alias\" nema sertifikat.")
+                        ?: throw KeystoreException(
+                            "Alijas \"$alias\" nema sertifikat.",
+                            code = KeystoreExceptionCodes.NO_PRIVATE_KEY,
+                        )
                 } else {
                     chain
                 }
@@ -236,11 +292,53 @@ object KeystoreTools {
             }
         }
         if (isWrongPassword(last)) {
-            throw KeystoreException("Pogrešna lozinka za ključ \"$alias\".", last)
+            throw KeystoreException(
+                "Pogrešna lozinka za ključ \"$alias\".",
+                last,
+                KeystoreExceptionCodes.WRONG_KEY_PASSWORD,
+            )
         }
         throw KeystoreException(
-            "Ključ \"$alias\" nije moguće učitati: ${last?.message ?: "nepoznata greška"}", last
+            "Ključ \"$alias\" nije moguće učitati: ${last?.message ?: "nepoznata greška"}",
+            last,
+            KeystoreExceptionCodes.OTHER,
         )
+    }
+
+    /**
+     * Returns the password that actually opens [alias], preferring [keyPassword] and then
+     * [storePassword]. Callers persist the result, so re-entered passwords are stored exactly as
+     * they work instead of as they were typed.
+     */
+    fun workingKeyPassword(
+        ks: KeyStore,
+        alias: String,
+        keyPassword: CharArray,
+        storePassword: CharArray,
+    ): CharArray {
+        var last: Throwable? = null
+        for (password in candidatePasswords(keyPassword, storePassword)) {
+            try {
+                privateKey(ks, alias, password)
+                return password
+            } catch (t: Throwable) {
+                last = t
+            }
+        }
+        throw KeystoreException(
+            "Pogrešna lozinka za ključ \"$alias\".",
+            last,
+            KeystoreExceptionCodes.WRONG_KEY_PASSWORD,
+        )
+    }
+
+    /** Distinct, non-empty candidate passwords; the store password is only a fallback. */
+    private fun candidatePasswords(keyPassword: CharArray, storePassword: CharArray?): List<CharArray> {
+        val candidates = mutableListOf(keyPassword)
+        if (storePassword != null && !storePassword.contentEquals(keyPassword)) {
+            candidates += storePassword
+        }
+        return candidates
     }
 
     /** Guards against a mismatched key/certificate pair, which would produce unusable APKs. */
@@ -261,7 +359,8 @@ object KeystoreTools {
         verifier.update(probe)
         if (!verifier.verify(signed)) {
             throw KeystoreException(
-                "Privatni ključ ne odgovara sertifikatu u keystore-u - potpis bi bio neispravan."
+                "Privatni ključ ne odgovara sertifikatu u keystore-u - potpis bi bio neispravan.",
+                code = KeystoreExceptionCodes.KEY_CERT_MISMATCH,
             )
         }
     }
@@ -299,25 +398,46 @@ object KeystoreTools {
         // Immediately prove that what we wrote can be read back with the same password.
         val reloaded = load(file, spec.storeType, spec.password)
         val reloadedCert = reloaded.getCertificate(spec.alias) as? X509Certificate
-            ?: throw KeystoreException("Novi keystore nije moguće pročitati nakon snimanja.")
+            ?: throw KeystoreException(
+                "Novi keystore nije moguće pročitati nakon snimanja.",
+                code = KeystoreExceptionCodes.STORE_WRITE_FAILED,
+            )
         if (reloadedCert.encoded.contentEquals(certificate.encoded).not()) {
-            throw KeystoreException("Sertifikat u novom keystore-u se ne poklapa sa generisanim.")
+            throw KeystoreException(
+                "Sertifikat u novom keystore-u se ne poklapa sa generisanim.",
+                code = KeystoreExceptionCodes.STORE_WRITE_FAILED,
+            )
         }
         return keyStore
     }
 
     fun validateGenerationSpec(spec: KeyGenSpec) {
-        if (spec.alias.isBlank()) throw KeystoreException("Alijas ne sme biti prazan.")
+        if (spec.alias.isBlank()) {
+            throw KeystoreException("Alijas ne sme biti prazan.", code = KeystoreExceptionCodes.INVALID_SPEC)
+        }
         if (spec.password.size < 6) {
-            throw KeystoreException("Lozinka mora imati najmanje 6 karaktera.")
+            throw KeystoreException(
+                "Lozinka mora imati najmanje 6 karaktera.",
+                code = KeystoreExceptionCodes.INVALID_SPEC,
+            )
         }
         val valid = when (spec.keyAlgorithm) {
             "RSA" -> spec.keySize in setOf(2048, 3072, 4096)
             "EC" -> spec.keySize in setOf(256, 384, 521)
             else -> false
         }
-        if (!valid) throw KeystoreException("Nepodržana veličina ključa za ${spec.keyAlgorithm}.")
-        if (spec.validityDays < 1) throw KeystoreException("Period važenja mora biti najmanje 1 dan.")
+        if (!valid) {
+            throw KeystoreException(
+                "Nepodržana veličina ključa za ${spec.keyAlgorithm}.",
+                code = KeystoreExceptionCodes.INVALID_SPEC,
+            )
+        }
+        if (spec.validityDays < 1) {
+            throw KeystoreException(
+                "Period važenja mora biti najmanje 1 dan.",
+                code = KeystoreExceptionCodes.INVALID_SPEC,
+            )
+        }
     }
 
     fun generateKeyPair(algorithm: String, keySize: Int): java.security.KeyPair {
@@ -327,7 +447,10 @@ object KeystoreTools {
                 256 -> "secp256r1"
                 384 -> "secp384r1"
                 521 -> "secp521r1"
-                else -> throw KeystoreException("Nepodržana EC kriva: $keySize bita.")
+                else -> throw KeystoreException(
+                    "Nepodržana EC kriva: $keySize bita.",
+                    code = KeystoreExceptionCodes.INVALID_SPEC,
+                )
             }
             generator.initialize(ECGenParameterSpec(curve), rng)
         } else {
@@ -367,7 +490,10 @@ object KeystoreTools {
         val signatureAlgorithm = when (keyPair.private.algorithm.uppercase(Locale.US)) {
             "RSA" -> "SHA256withRSA"
             "EC", "ECDSA" -> "SHA256withECDSA"
-            else -> throw KeystoreException("Nepodržan algoritam ključa: ${keyPair.private.algorithm}")
+            else -> throw KeystoreException(
+                "Nepodržan algoritam ključa: ${keyPair.private.algorithm}",
+                code = KeystoreExceptionCodes.INVALID_SPEC,
+            )
         }
         // Use the platform's default JCA providers here: on Android that is Conscrypt, so
         // certificate generation does not depend on which BouncyCastle build is installed.
@@ -407,22 +533,38 @@ object KeystoreTools {
     }
 
     /**
-     * Verifies that a keystore file can be opened with [password] and that every
-     * private key entry is usable. Used by the backup verification and import screens.
+     * Verifies that a keystore file can be opened with [password] and that every private key
+     * entry is usable. Used by the backup verification and import screens.
+     *
+     * @param keyPasswords per-alias entry passwords. A keystore may protect each alias with a
+     *   different password, so the store password alone cannot prove the entries are usable —
+     *   without these a valid multi-alias keystore would be rejected (or, worse, accepted without
+     *   its per-alias passwords ever being verified).
      */
-    fun verifyKeystore(file: File, password: CharArray, expectedFingerprint: String? = null): List<KeyAliasInfo> {
+    fun verifyKeystore(
+        file: File,
+        password: CharArray,
+        expectedFingerprint: String? = null,
+        keyPasswords: Map<String, CharArray> = emptyMap(),
+    ): List<KeyAliasInfo> {
         val type = detectType(file)
         val ks = load(file, type, password)
         val entries = aliases(ks).filter { it.hasPrivateKey }
         if (entries.isEmpty()) {
-            throw KeystoreException("Keystore ne sadrži nijedan privatni ključ.")
+            throw KeystoreException(
+                "Keystore ne sadrži nijedan privatni ključ.",
+                code = KeystoreExceptionCodes.NO_PRIVATE_KEY,
+            )
         }
-        entries.forEach { privateKey(ks, it.alias, password) }
+        entries.forEach { info ->
+            privateKey(ks, info.alias, keyPasswords[info.alias] ?: password, password)
+        }
         if (expectedFingerprint != null) {
             val actual = entries.mapNotNull { it.fingerprintSha256 }
             if (actual.none { it.equals(expectedFingerprint, ignoreCase = true) }) {
                 throw KeystoreException(
-                    "Fingerprint u keystore-u se ne poklapa sa očekivanim. Backup možda nije ispravan."
+                    "Fingerprint u keystore-u se ne poklapa sa očekivanim. Backup možda nije ispravan.",
+                    code = KeystoreExceptionCodes.FINGERPRINT_MISMATCH,
                 )
             }
         }
