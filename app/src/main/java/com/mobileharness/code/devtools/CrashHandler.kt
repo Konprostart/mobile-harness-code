@@ -6,9 +6,16 @@ import com.mobileharness.code.BuildConfig
 import kotlin.system.exitProcess
 
 /**
- * Global uncaught-exception handler that records every app crash to [CrashLogStore]
- * before handing control back to the previous handler (normally Android's default,
- * which surfaces the system "app keeps stopping" dialog).
+ * Global uncaught-exception handler that records every app crash before handing control
+ * back to the previous handler (normally Android's default, which surfaces the system
+ * "app keeps stopping" dialog).
+ *
+ * Two independent consumers are fed from this single handler, so there is exactly one
+ * `UncaughtExceptionHandler` in the process:
+ *
+ *  * [CrashLogStore] — the durable, user-visible crash & ANR history in Developer Tools.
+ *  * [CrashGuard] — the startup-loop evidence that decides whether the next launch opens
+ *    [com.mobileharness.code.ui.RecoveryScreen] instead of the normal UI.
  *
  * It is deliberately defensive: a failure to persist the crash must never swallow the
  * original crash, so everything is wrapped in `runCatching` and the delegate is always
@@ -24,6 +31,7 @@ class CrashHandler(
         runCatching {
             CrashLogStore.write(context, CrashRecord.from(thread, throwable, BuildConfig.VERSION_NAME))
         }
+        runCatching { CrashGuard.recordCrash(context, thread, throwable) }
         val previous = delegate
         if (previous != null) {
             previous.uncaughtException(thread, throwable)

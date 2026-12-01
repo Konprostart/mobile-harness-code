@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Startup recovery screen: crash-loop detection, safe mode and crash details. -->
+<resources>
+    <string name="recovery_title">لم يبدأ Mobile Harness بشكل صحيح</string>
+    <string name="recovery_body">أُغلق التطبيق أو توقف عن الاستجابة عدة مرات أثناء بدء التشغيل. يعرض وضع الاسترداد هذه الشاشة بدلًا من الواجهة العادية.</string>
+    <string name="recovery_data_safe">لم يتم حذف أي شيء. مشاريعك وملفاتك ومستودعات Git وجلسات الوكلاء ومفاتيح API وبيئة Linux لا تزال على هذا الهاتف.</string>
+    <string name="recovery_try_again">إعادة المحاولة</string>
+    <string name="recovery_safe_mode">البدء في الوضع الآمن</string>
+    <string name="recovery_safe_mode_help">يتخطى الوضع الآمن المطالبات المجدولة وفحص الجلسات المتوقفة لهذه المحاولة فقط. سيكون البدء التالي طبيعيًا.</string>
+    <string name="recovery_details_show">عرض تفاصيل الخطأ</string>
+    <string name="recovery_details_hide">إخفاء تفاصيل الخطأ</string>
+    <string name="recovery_details_title">آخر خطأ</string>
+    <string name="recovery_copy_details">نسخ تفاصيل الخطأ</string>
+    <string name="recovery_copied">تم نسخ تفاصيل الخطأ</string>
+    <string name="recovery_no_details">لم يتم تسجيل أي تفاصيل للخطأ.</string>
+    <string name="recovery_history_title">الانهيارات الأخيرة</string>
+    <string name="recovery_history_entry">%1$s — %2$s</string>
+    <string name="recovery_evidence_crashes">%1$d عمليات انهيار في آخر 10 دقائق</string>
+    <string name="recovery_evidence_launches">%1$d عمليات بدء لم تكتمل في آخر 30 دقيقة</string>
+    <string name="recovery_safe_mode_active">الوضع الآمن: المطالبات المجدولة واسترداد الجلسات متوقفة لهذه المحاولة</string>
+</resources>

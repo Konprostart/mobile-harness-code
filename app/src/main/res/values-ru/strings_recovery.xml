@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Startup recovery screen: crash-loop detection, safe mode and crash details. -->
+<resources>
+    <string name="recovery_title">Mobile Harness не запустился корректно</string>
+    <string name="recovery_body">Приложение несколько раз закрывалось или переставало отвечать при запуске. Режим восстановления показывает этот экран вместо обычного интерфейса.</string>
+    <string name="recovery_data_safe">Ничего не удалено. Ваши проекты, файлы, репозитории Git, сеансы агентов, ключи API и среда Linux по-прежнему на этом телефоне.</string>
+    <string name="recovery_try_again">Повторить попытку</string>
+    <string name="recovery_safe_mode">Запустить в безопасном режиме</string>
+    <string name="recovery_safe_mode_help">Безопасный режим пропускает запланированные запросы и проверку прерванных сеансов только для этого запуска. Следующий запуск будет обычным.</string>
+    <string name="recovery_details_show">Показать сведения об ошибке</string>
+    <string name="recovery_details_hide">Скрыть сведения об ошибке</string>
+    <string name="recovery_details_title">Последняя ошибка</string>
+    <string name="recovery_copy_details">Скопировать сведения об ошибке</string>
+    <string name="recovery_copied">Сведения об ошибке скопированы</string>
+    <string name="recovery_no_details">Сведения об ошибке не записаны.</string>
+    <string name="recovery_history_title">Недавние сбои</string>
+    <string name="recovery_history_entry">%1$s — %2$s</string>
+    <string name="recovery_evidence_crashes">%1$d сбоев за последние 10 минут</string>
+    <string name="recovery_evidence_launches">%1$d запусков не завершились за последние 30 минут</string>
+    <string name="recovery_safe_mode_active">Безопасный режим: запланированные запросы и восстановление сеансов приостановлены для этого запуска</string>
+</resources>

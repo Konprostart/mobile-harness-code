@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Startup recovery screen: crash-loop detection, safe mode and crash details. -->
+<resources>
+    <string name="recovery_title">Mobile Harness ठीक से शुरू नहीं हुआ</string>
+    <string name="recovery_body">शुरू होते समय ऐप कई बार बंद हुआ या जवाब देना बंद कर दिया। रिकवरी मोड सामान्य इंटरफ़ेस के बजाय यह स्क्रीन दिखा रहा है।</string>
+    <string name="recovery_data_safe">कुछ भी नहीं हटाया गया है। आपकी परियोजनाएँ, फ़ाइलें, Git रिपॉज़िटरी, एजेंट सत्र, API कुंजियाँ और Linux रनटाइम अभी भी इस फ़ोन पर हैं।</string>
+    <string name="recovery_try_again">फिर से प्रयास करें</string>
+    <string name="recovery_safe_mode">सुरक्षित मोड में शुरू करें</string>
+    <string name="recovery_safe_mode_help">सुरक्षित मोड केवल इस बार शेड्यूल किए गए प्रॉम्प्ट और बाधित सत्र जाँच को छोड़ देता है। अगली बार सामान्य रूप से शुरू होगा।</string>
+    <string name="recovery_details_show">त्रुटि विवरण दिखाएँ</string>
+    <string name="recovery_details_hide">त्रुटि विवरण छिपाएँ</string>
+    <string name="recovery_details_title">अंतिम त्रुटि</string>
+    <string name="recovery_copy_details">त्रुटि विवरण कॉपी करें</string>
+    <string name="recovery_copied">त्रुटि विवरण कॉपी हो गया</string>
+    <string name="recovery_no_details">कोई त्रुटि विवरण दर्ज नहीं हुआ।</string>
+    <string name="recovery_history_title">हाल के क्रैश</string>
+    <string name="recovery_history_entry">%1$s — %2$s</string>
+    <string name="recovery_evidence_crashes">पिछले 10 मिनट में %1$d क्रैश</string>
+    <string name="recovery_evidence_launches">पिछले 30 मिनट में %1$d बार शुरुआत पूरी नहीं हुई</string>
+    <string name="recovery_safe_mode_active">सुरक्षित मोड: इस बार शेड्यूल किए गए प्रॉम्प्ट और सत्र रिकवरी रोके गए हैं</string>
+</resources>

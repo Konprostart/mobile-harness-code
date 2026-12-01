@@ -35,6 +35,7 @@ import com.mobileharness.code.data.ModelDiscoveryStore
 import com.mobileharness.code.data.ProviderConfigStore
 import com.mobileharness.code.data.SavedProviderConfig
 import com.mobileharness.code.devtools.CpuUsageReader
+import com.mobileharness.code.devtools.CrashGuard
 import com.mobileharness.code.devtools.CrashLogStore
 import com.mobileharness.code.devtools.DebugLog
 import com.mobileharness.code.devtools.DeviceInfo
@@ -1129,13 +1130,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         PermissionController.initialize(application)
-        schedulerStore.load(preferences.autoPromptTasksJson)
-        autoPromptHistory.load(preferences.autoPromptHistoryJson)
-        registerCloudStorageProviders()
-        startAutoPromptTicker()
-        // Any session still journaled RUNNING when the app process starts was killed with it:
-        // flag it INTERRUPTED so the user can see what was lost and choose a safe manual resume.
-        interruptedSessionsAtStart = sessionStore.markAllInterrupted()
+        // Safe mode is a one-launch escape hatch chosen from the recovery screen. It skips the
+        // *optional* start-up work that touches persisted user state — the scheduled-prompt store,
+        // the run history and the interrupted-session sweep — so a corrupt or unreadable file in
+        // any of them can no longer keep the app from starting. Nothing is read destructively and
+        // nothing is deleted: skipping the sweep leaves session records exactly as they are.
+        if (CrashGuard.safeModeActive) {
+            registerCloudStorageProviders()
+        } else {
+            schedulerStore.load(preferences.autoPromptTasksJson)
+            autoPromptHistory.load(preferences.autoPromptHistoryJson)
+            registerCloudStorageProviders()
+            startAutoPromptTicker()
+            // Any session still journaled RUNNING when the app process starts was killed with it:
+            // flag it INTERRUPTED so the user can see what was lost and choose a safe manual resume.
+            interruptedSessionsAtStart = sessionStore.markAllInterrupted()
+        }
     }
 
     /**

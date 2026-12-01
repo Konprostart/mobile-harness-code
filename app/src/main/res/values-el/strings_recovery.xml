@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Startup recovery screen: crash-loop detection, safe mode and crash details. -->
+<resources>
+    <string name="recovery_title">Το Mobile Harness δεν ξεκίνησε σωστά</string>
+    <string name="recovery_body">Η εφαρμογή έκλεισε ή σταμάτησε να αποκρίνεται αρκετές φορές κατά την εκκίνηση. Η λειτουργία ανάκτησης εμφανίζει αυτή την οθόνη αντί για την κανονική διεπαφή.</string>
+    <string name="recovery_data_safe">Δεν διαγράφηκε τίποτα. Τα έργα, τα αρχεία, τα αποθετήρια Git, οι συνεδρίες πρακτόρων, τα κλειδιά API και το περιβάλλον Linux παραμένουν σε αυτό το τηλέφωνο.</string>
+    <string name="recovery_try_again">Δοκιμάστε ξανά</string>
+    <string name="recovery_safe_mode">Εκκίνηση σε ασφαλή λειτουργία</string>
+    <string name="recovery_safe_mode_help">Η ασφαλής λειτουργία παραλείπει τις προγραμματισμένες προτροπές και τον έλεγχο διακοπτόμενων συνεδριών μόνο για αυτή την εκκίνηση. Η επόμενη εκκίνηση είναι κανονική.</string>
+    <string name="recovery_details_show">Εμφάνιση λεπτομερειών σφάλματος</string>
+    <string name="recovery_details_hide">Απόκρυψη λεπτομερειών σφάλματος</string>
+    <string name="recovery_details_title">Τελευταίο σφάλμα</string>
+    <string name="recovery_copy_details">Αντιγραφή λεπτομερειών σφάλματος</string>
+    <string name="recovery_copied">Οι λεπτομέρειες αντιγράφηκαν</string>
+    <string name="recovery_no_details">Δεν καταγράφηκαν λεπτομέρειες σφάλματος.</string>
+    <string name="recovery_history_title">Πρόσφατες καταρρεύσεις</string>
+    <string name="recovery_history_entry">%1$s — %2$s</string>
+    <string name="recovery_evidence_crashes">%1$d καταρρεύσεις τα τελευταία 10 λεπτά</string>
+    <string name="recovery_evidence_launches">%1$d εκκινήσεις δεν ολοκληρώθηκαν τα τελευταία 30 λεπτά</string>
+    <string name="recovery_safe_mode_active">Ασφαλής λειτουργία: οι προγραμματισμένες προτροπές και η ανάκτηση συνεδριών είναι σε παύση για αυτή την εκκίνηση</string>
+</resources>

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Startup recovery screen: crash-loop detection, safe mode and crash details. -->
+<resources>
+    <string name="recovery_title">Mobile Harness no se inició correctamente</string>
+    <string name="recovery_body">La aplicación se cerró o dejó de responder varias veces durante el inicio. El modo de recuperación muestra esta pantalla en lugar de la interfaz normal.</string>
+    <string name="recovery_data_safe">No se ha eliminado nada. Tus proyectos, archivos, repositorios Git, sesiones de agentes, claves de API y el entorno Linux siguen en este teléfono.</string>
+    <string name="recovery_try_again">Reintentar</string>
+    <string name="recovery_safe_mode">Iniciar en modo seguro</string>
+    <string name="recovery_safe_mode_help">El modo seguro omite los avisos programados y la comprobación de sesiones interrumpidas solo en este inicio. El siguiente inicio vuelve a ser normal.</string>
+    <string name="recovery_details_show">Mostrar detalles del error</string>
+    <string name="recovery_details_hide">Ocultar detalles del error</string>
+    <string name="recovery_details_title">Último error</string>
+    <string name="recovery_copy_details">Copiar detalles del error</string>
+    <string name="recovery_copied">Detalles del error copiados</string>
+    <string name="recovery_no_details">No se registraron detalles del error.</string>
+    <string name="recovery_history_title">Fallos recientes</string>
+    <string name="recovery_history_entry">%1$s — %2$s</string>
+    <string name="recovery_evidence_crashes">%1$d fallos en los últimos 10 minutos</string>
+    <string name="recovery_evidence_launches">%1$d inicios no completados en los últimos 30 minutos</string>
+    <string name="recovery_safe_mode_active">Modo seguro: los avisos programados y la recuperación de sesiones están en pausa en este inicio</string>
+</resources>

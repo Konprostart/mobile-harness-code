@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Startup recovery screen: crash-loop detection, safe mode and crash details. -->
+<resources>
+    <string name="recovery_title">Mobile Harness 未能正常启动</string>
+    <string name="recovery_body">应用在启动过程中多次关闭或停止响应。恢复模式正在显示此屏幕，而不是正常界面。</string>
+    <string name="recovery_data_safe">没有删除任何内容。你的项目、文件、Git 仓库、代理会话、API 密钥和 Linux 运行环境仍在此手机上。</string>
+    <string name="recovery_try_again">重试</string>
+    <string name="recovery_safe_mode">以安全模式启动</string>
+    <string name="recovery_safe_mode_help">安全模式仅在本次启动时跳过定时提示和中断会话检查。下次启动将恢复正常。</string>
+    <string name="recovery_details_show">显示错误详情</string>
+    <string name="recovery_details_hide">隐藏错误详情</string>
+    <string name="recovery_details_title">最近的错误</string>
+    <string name="recovery_copy_details">复制错误详情</string>
+    <string name="recovery_copied">错误详情已复制</string>
+    <string name="recovery_no_details">没有记录错误详情。</string>
+    <string name="recovery_history_title">最近的崩溃</string>
+    <string name="recovery_history_entry">%1$s — %2$s</string>
+    <string name="recovery_evidence_crashes">最近 10 分钟内有 %1$d 次崩溃</string>
+    <string name="recovery_evidence_launches">最近 30 分钟内有 %1$d 次启动未完成</string>
+    <string name="recovery_safe_mode_active">安全模式：本次启动已暂停定时提示和会话恢复</string>
+</resources>

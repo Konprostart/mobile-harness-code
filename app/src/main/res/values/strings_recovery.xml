@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Startup recovery screen: crash-loop detection, safe mode and crash details. -->
+<resources>
+    <string name="recovery_title">Mobile Harness did not start correctly</string>
+    <string name="recovery_body">The app closed or stopped responding several times while starting. Recovery mode is showing this screen instead of the normal interface.</string>
+    <string name="recovery_data_safe">Nothing has been deleted. Your projects, files, Git repositories, agent sessions, API keys and Linux runtime are still on this phone.</string>
+    <string name="recovery_try_again">Try again</string>
+    <string name="recovery_safe_mode">Start in safe mode</string>
+    <string name="recovery_safe_mode_help">Safe mode skips scheduled prompts and the interrupted-session check for this launch only. The next start is normal again.</string>
+    <string name="recovery_details_show">Show error details</string>
+    <string name="recovery_details_hide">Hide error details</string>
+    <string name="recovery_details_title">Last error</string>
+    <string name="recovery_copy_details">Copy error details</string>
+    <string name="recovery_copied">Error details copied</string>
+    <string name="recovery_no_details">No error details were recorded.</string>
+    <string name="recovery_history_title">Recent crashes</string>
+    <string name="recovery_history_entry">%1$s — %2$s</string>
+    <string name="recovery_evidence_crashes">%1$d crashes in the last 10 minutes</string>
+    <string name="recovery_evidence_launches">%1$d launches did not finish in the last 30 minutes</string>
+    <string name="recovery_safe_mode_active">Safe mode: scheduled prompts and session recovery are paused for this launch</string>
+</resources>
