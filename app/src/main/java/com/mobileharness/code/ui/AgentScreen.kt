@@ -219,12 +219,13 @@ fun AgentScreen(
     var openRouterAllowFallbacks by rememberSaveable(state.provider.openRouterAllowFallbacks) {
         mutableStateOf(state.provider.openRouterAllowFallbacks)
     }
-    var apiKey by rememberSaveable(selectedProviderId) { mutableStateOf(getSavedApiKey(selectedProviderId)) }
+    // Secrets: kept out of the saved-state Bundle; `remember` still re-reads when the provider changes.
+    var apiKey by remember(selectedProviderId) { mutableStateOf(getSavedApiKey(selectedProviderId)) }
     var savedKeys by remember(selectedProviderId, state.activeApiKeyName) {
         mutableStateOf(getSavedApiKeys(selectedProviderId))
     }
     var newKeyName by rememberSaveable(selectedProviderId) { mutableStateOf("") }
-    var newApiKey by rememberSaveable(selectedProviderId) { mutableStateOf("") }
+    var newApiKey by remember(selectedProviderId) { mutableStateOf("") }
     var newKeyVisible by rememberSaveable(selectedProviderId, savedKeys.isEmpty()) { mutableStateOf(savedKeys.isEmpty()) }
     var models by remember(selectedKind, baseUrl) { mutableStateOf(emptyList<DiscoveredModel>()) }
     var modelSearch by rememberSaveable(selectedKind) { mutableStateOf("") }

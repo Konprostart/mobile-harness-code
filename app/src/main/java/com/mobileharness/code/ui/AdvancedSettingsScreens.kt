@@ -34,10 +34,12 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -115,8 +117,9 @@ fun ReleaseSigningSettings(
     onExport: (Uri) -> Unit,
 ) {
     val ui = state.releaseUi
-    var storePassword by rememberSaveable { mutableStateOf("") }
-    var keyPassword by rememberSaveable { mutableStateOf("") }
+    // B7: secrets must not be persisted into the saved-state Bundle.
+    var storePassword by remember { mutableStateOf("") }
+    var keyPassword by remember { mutableStateOf("") }
 
     val keystoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(onPickKeystore)
@@ -130,6 +133,11 @@ fun ReleaseSigningSettings(
             stringResource(R.string.release_signing_password_note),
             fontSize = 11.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            stringResource(R.string.release_signing_vault_hint),
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.primary,
         )
 
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -270,6 +278,10 @@ data class SigningVaultActions(
     val createKey: (displayName: String, alias: String, password: String, algorithm: String, keySize: Int, validityDays: Int, commonName: String, organization: String, organizationalUnit: String, city: String, state: String, countryCode: String) -> Unit,
     val importKey: (Uri, displayName: String, storePassword: String, keyPasswords: Map<String, String>) -> Unit,
     val deleteKey: (String) -> Unit,
+    /** B3: re-enter passwords for an existing keystore whose stored passwords cannot be decrypted. */
+    val unlockKey: (id: String, storePassword: String, keyPasswords: Map<String, String>) -> Unit = { _, _, _ -> },
+    /** B3: replace the stored file of an existing key with a verified copy of the same key. */
+    val reimportKey: (id: String, uri: Uri, storePassword: String, keyPasswords: Map<String, String>) -> Unit = { _, _, _, _ -> },
     val exportKey: (String, Uri) -> Unit,
     val backup: (Uri, passphrase: String) -> Unit,
     val restore: (Uri, passphrase: String) -> Unit,
@@ -287,7 +299,13 @@ data class SigningVaultActions(
 fun SigningVaultSettings(
     state: SigningVaultUiState,
     actions: SigningVaultActions,
+    /** How many projects currently bind each vault key, so deleting one can warn about them. */
+    boundProjectsByKeyId: Map<String, Int> = emptyMap(),
 ) {
+    // B2/B10: deleting a key is irreversible, so it always goes through a confirmation dialog.
+    var deleteTarget by remember { mutableStateOf<KeyRecord?>(null) }
+    // B3: recovery dialog for a key whose stored passwords no longer decrypt.
+    var unlockTarget by remember { mutableStateOf<KeyRecord?>(null) }
     var showCreate by rememberSaveable { mutableStateOf(false) }
     var showImport by rememberSaveable { mutableStateOf(false) }
     var showBackup by rememberSaveable { mutableStateOf(false) }
@@ -356,7 +374,10 @@ fun SigningVaultSettings(
                         IconButton(onClick = { exportKeyId = key.id; exportLauncher.launch("${key.displayName}.p12") }) {
                             Icon(Icons.Default.Description, stringResource(R.string.signing_vault_export), Modifier.size(17.dp))
                         }
-                        IconButton(onClick = { actions.deleteKey(key.id) }) {
+                        IconButton(onClick = { unlockTarget = key }) {
+                            Icon(Icons.Default.Lock, stringResource(R.string.signing_vault_unlock), Modifier.size(17.dp))
+                        }
+                        IconButton(onClick = { deleteTarget = key }) {
                             Icon(Icons.Default.Delete, stringResource(R.string.signing_vault_delete), Modifier.size(17.dp), tint = MaterialTheme.colorScheme.error)
                         }
                     }
@@ -365,7 +386,15 @@ fun SigningVaultSettings(
         }
 
         state.message?.let {
-            Text(it, fontSize = 12.sp, color = if (state.busy) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary)
+            Text(
+                it,
+                fontSize = 12.sp,
+                color = when {
+                    state.busy -> MaterialTheme.colorScheme.onSurfaceVariant
+                    state.messageIsError -> MaterialTheme.colorScheme.error
+                    else -> MaterialTheme.colorScheme.primary
+                },
+            )
         }
         state.report?.let {
             Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f), modifier = Modifier.fillMaxWidth()) {
@@ -408,6 +437,131 @@ fun SigningVaultSettings(
         },
     )
     VerifyCompareActions(actions)
+    deleteTarget?.let { key ->
+        DeleteKeyDialog(
+            key = key,
+            boundProjects = boundProjectsByKeyId[key.id] ?: 0,
+            onDismiss = { deleteTarget = null },
+            onConfirm = {
+                actions.deleteKey(key.id)
+                deleteTarget = null
+            },
+        )
+    }
+    unlockTarget?.let { key ->
+        UnlockKeyDialog(
+            key = key,
+            onDismiss = { unlockTarget = null },
+            onUnlock = { storePassword, keyPasswords ->
+                actions.unlockKey(key.id, storePassword, keyPasswords)
+                unlockTarget = null
+            },
+            onReimport = { uri, storePassword, keyPasswords ->
+                actions.reimportKey(key.id, uri, storePassword, keyPasswords)
+                unlockTarget = null
+            },
+        )
+    }
+}
+
+/** B2/B10: explicit confirmation; cancel leaves the key untouched. */
+@Composable
+private fun DeleteKeyDialog(
+    key: KeyRecord,
+    boundProjects: Int,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+            ) { Text(stringResource(R.string.signing_vault_delete_confirm_action)) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
+        title = { Text(stringResource(R.string.signing_vault_delete_confirm_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.signing_vault_delete_confirm_message, key.displayName))
+                Text(
+                    key.fingerprintSha256,
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (boundProjects > 0) {
+                    Text(
+                        stringResource(R.string.signing_vault_delete_confirm_bound, boundProjects),
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+    )
+}
+
+/**
+ * B3: recovery for an existing key. Re-entering the passwords re-encrypts them with this device's
+ * key; replacing the file repairs a lost/damaged keystore. Both refuse silently-bad input.
+ */
+@Composable
+private fun UnlockKeyDialog(
+    key: KeyRecord,
+    onDismiss: () -> Unit,
+    onUnlock: (String, Map<String, String>) -> Unit,
+    onReimport: (Uri, String, Map<String, String>) -> Unit,
+) {
+    // B7: secrets must never be put in the saved-state Bundle.
+    var storePassword by remember { mutableStateOf("") }
+    var keyPasswordsText by remember { mutableStateOf("") }
+    fun parsedKeyPasswords(): Map<String, String> = keyPasswordsText.lines()
+        .mapNotNull { line ->
+            line.split("=", limit = 2).takeIf { it.size == 2 }?.let { it[0].trim() to it[1].trim() }
+        }
+        .filter { it.first.isNotEmpty() }
+        .toMap()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) onReimport(uri, storePassword, parsedKeyPasswords())
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            Button(onClick = { onUnlock(storePassword, parsedKeyPasswords()) }) {
+                Text(stringResource(R.string.signing_vault_unlock))
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
+        title = { Text(stringResource(R.string.signing_vault_unlock_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(key.displayName, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Text(
+                    stringResource(R.string.signing_vault_unlock_desc),
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    storePassword,
+                    { storePassword = it },
+                    label = { Text(stringResource(R.string.signing_vault_store_password)) },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                )
+                OutlinedTextField(
+                    keyPasswordsText,
+                    { keyPasswordsText = it },
+                    label = { Text(stringResource(R.string.signing_vault_key_passwords_label)) },
+                    minLines = 2,
+                )
+                OutlinedButton(onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.signing_vault_repair_from_file), fontSize = 12.sp)
+                }
+            }
+        },
+    )
 }
 
 /** Two-step picker for comparing two signed files. */
@@ -452,7 +606,8 @@ private fun CreateKeyDialog(
 ) {
     var displayName by rememberSaveable { mutableStateOf("") }
     var alias by rememberSaveable { mutableStateOf("") }
-    var password by rememberSaveable { mutableStateOf("") }
+    // B7: the key password is a secret; keep it out of the saved-state Bundle.
+    var password by remember { mutableStateOf("") }
     var algorithm by rememberSaveable { mutableStateOf("RSA") }
     var keySize by rememberSaveable { mutableStateOf("2048") }
     var validityDays by rememberSaveable { mutableStateOf("10950") }
@@ -477,6 +632,11 @@ private fun CreateKeyDialog(
                 OutlinedTextField(displayName, { displayName = it }, label = { Text(stringResource(R.string.signing_vault_display_name)) }, singleLine = true)
                 OutlinedTextField(alias, { alias = it }, label = { Text(stringResource(R.string.signing_vault_alias)) }, singleLine = true)
                 OutlinedTextField(password, { password = it }, label = { Text(stringResource(R.string.signing_vault_password)) }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                Text(
+                    stringResource(R.string.signing_vault_password_hint),
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton(onClick = { algorithm = "RSA"; keySize = "2048" }, modifier = Modifier.weight(1f)) { Text("RSA", maxLines = 1) }
                     OutlinedButton(onClick = { algorithm = "EC"; keySize = "256" }, modifier = Modifier.weight(1f)) { Text("EC", maxLines = 1) }
@@ -500,8 +660,9 @@ private fun ImportKeyDialog(
     onImport: (Uri, String, String, Map<String, String>) -> Unit,
 ) {
     var displayName by rememberSaveable { mutableStateOf("") }
-    var storePassword by rememberSaveable { mutableStateOf("") }
-    var keyPasswordsText by rememberSaveable { mutableStateOf("") }
+    // B7: keystore passwords are secrets; keep them out of the saved-state Bundle.
+    var storePassword by remember { mutableStateOf("") }
+    var keyPasswordsText by remember { mutableStateOf("") }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             val keyPasswords = keyPasswordsText.lines()
@@ -527,7 +688,8 @@ private fun ImportKeyDialog(
 
 @Composable
 private fun BackupDialog(onDismiss: () -> Unit, onConfirm: (Uri, String) -> Unit) {
-    var passphrase by rememberSaveable { mutableStateOf("") }
+    // B7: backup passphrase is a secret.
+    var passphrase by remember { mutableStateOf("") }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         if (uri != null) onConfirm(uri, passphrase)
     }
@@ -544,7 +706,8 @@ private fun BackupDialog(onDismiss: () -> Unit, onConfirm: (Uri, String) -> Unit
 
 @Composable
 private fun RestoreDialog(onDismiss: () -> Unit, onConfirm: (Uri, String) -> Unit) {
-    var passphrase by rememberSaveable { mutableStateOf("") }
+    // B7: backup passphrase is a secret.
+    var passphrase by remember { mutableStateOf("") }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onConfirm(uri, passphrase)
     }
@@ -651,7 +814,8 @@ fun ServerSyncSettings(
     var sshKeyPath by rememberSaveable { mutableStateOf(config.sshKeyPath) }
     var sshRemoteDir by rememberSaveable { mutableStateOf(config.sshRemoteDir) }
     var dukoiBaseUrl by rememberSaveable { mutableStateOf(config.dukoiBaseUrl) }
-    var dukoiToken by rememberSaveable { mutableStateOf("") }
+    // Secret: must not enter the saved-state Bundle.
+    var dukoiToken by remember { mutableStateOf("") }
     var saved by rememberSaveable { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -737,6 +901,11 @@ fun ServerSyncSettings(
 
         Text(
             stringResource(R.string.server_sync_opt_in_note),
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            stringResource(R.string.server_sync_config_only),
             fontSize = 11.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -1265,7 +1434,8 @@ private fun McpServerEditor(
     var transport by rememberSaveable { mutableStateOf((server?.transport ?: McpTransport.HTTP).name) }
     var url by rememberSaveable { mutableStateOf(server?.url.orEmpty()) }
     var command by rememberSaveable { mutableStateOf(server?.command.orEmpty()) }
-    var token by rememberSaveable { mutableStateOf(server?.bearerToken.orEmpty()) }
+    // Secret: must not enter the saved-state Bundle (parcelled out of app-private storage).
+    var token by remember { mutableStateOf(server?.bearerToken.orEmpty()) }
     var confirmMode by rememberSaveable { mutableStateOf((server?.confirmMode ?: McpToolConfirmMode.MUTATING_ONLY).name) }
 
     AlertDialog(
@@ -1819,9 +1989,10 @@ private fun SshProfileEditor(
     var port by rememberSaveable { mutableStateOf((profile?.port ?: 22).toString()) }
     var username by rememberSaveable { mutableStateOf(profile?.username ?: "root") }
     var authType by rememberSaveable { mutableStateOf((profile?.authType ?: SshAuthType.PASSWORD).name) }
-    var password by rememberSaveable { mutableStateOf("") }
-    var privateKey by rememberSaveable { mutableStateOf("") }
-    var passphrase by rememberSaveable { mutableStateOf("") }
+    // Secrets: must not enter the saved-state Bundle (parcelled out of app-private storage).
+    var password by remember { mutableStateOf("") }
+    var privateKey by remember { mutableStateOf("") }
+    var passphrase by remember { mutableStateOf("") }
     var passphraseRequired by rememberSaveable { mutableStateOf(profile?.passphraseRequired ?: false) }
     var tunnelEnabled by rememberSaveable { mutableStateOf(profile?.tunnelEnabled ?: false) }
     var localPort by rememberSaveable { mutableStateOf((profile?.tunnelLocalPort ?: 11434).toString()) }

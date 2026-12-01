@@ -62,15 +62,28 @@ object PermissionPolicy {
             return PermissionDecision.Denied(DenialReason.UNTRUSTED_DESTINATION)
         }
 
-        // 6. Matching rules, from most to least specific.
+        // 6. A target that carries a path or destination but has no published scope cannot be
+        //    proven to be inside the project / on the trusted list. Such a request may never be
+        //    auto-approved: it is deferred to the user (fail-closed) without weakening explicit DENY.
+        val unverifiedTarget = (request.targetPath != null && context.workspaceRoots.isEmpty()) ||
+            (request.destinationHost != null && context.trustedHosts.isEmpty())
+
+        // 7. Matching rules, from most to least specific.
         val matching = rules.filter { matches(it, request) }
 
-        // 7. An explicit DENY always wins, regardless of specificity.
+        // 8. An explicit DENY always wins, regardless of specificity.
         if (matching.any { it.level == PermissionLevel.DENY }) {
             return PermissionDecision.Denied(DenialReason.EXPLICIT_DENY)
         }
 
-        // 8. Pick the most specific allow rule.
+        // 9. Unverified targets are surfaced to the user instead of being silently allowed.
+        if (unverifiedTarget) {
+            return PermissionDecision.NeedsApproval(
+                "This action targets a path or host outside the verified workspace scope.",
+            )
+        }
+
+        // 10. Pick the most specific allow rule.
         val rule = matching.maxByOrNull { specificity(it, request) }
             ?: return PermissionDecision.NeedsApproval("No permission rule matches \"${request.subjectId}\".")
 

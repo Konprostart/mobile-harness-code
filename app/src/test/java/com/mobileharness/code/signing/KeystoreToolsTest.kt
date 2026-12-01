@@ -7,6 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import java.io.File
+import java.io.FileOutputStream
 
 class KeystoreToolsTest {
 
@@ -158,5 +159,75 @@ class KeystoreToolsTest {
             assertNotNull(e.message)
         }
         assertFalse(file.length() == 0L)
+    }
+
+    // ---------------------------------------------------------------- B1 / B12
+
+    private fun multiAliasJks(dir: File, storePassword: String = "store-password-1"): File {
+        val (_, idA) = Fixtures.identity(dir, alias = "alias-a", password = "key-pass-a-1")
+        val (_, idB) = Fixtures.identity(dir, alias = "alias-b", password = "key-pass-b-1")
+        KeystoreTools.ensureProviders()
+        val jks = java.security.KeyStore.getInstance(
+            KeystoreTools.TYPE_JKS,
+            JksKeyStoreSpi.PROVIDER_NAME,
+        )
+        jks.load(null, storePassword.toCharArray())
+        jks.setKeyEntry("alias-a", idA.privateKey, "key-pass-a-1".toCharArray(), arrayOf(idA.certificate))
+        jks.setKeyEntry("alias-b", idB.privateKey, "key-pass-b-1".toCharArray(), arrayOf(idB.certificate))
+        val file = File(dir, "multi-${System.nanoTime()}.jks")
+        FileOutputStream(file).use { jks.store(it, storePassword.toCharArray()) }
+        return file
+    }
+
+    @Test
+    fun `B1 verifyKeystore checks every alias with its own key password`() {
+        val dir = Fixtures.tempDir("verify-multi")
+        val file = multiAliasJks(dir)
+        val store = "store-password-1".toCharArray()
+
+        val entries = KeystoreTools.verifyKeystore(
+            file,
+            store,
+            null,
+            mapOf(
+                "alias-a" to "key-pass-a-1".toCharArray(),
+                "alias-b" to "key-pass-b-1".toCharArray(),
+            ),
+        )
+        assertEquals(listOf("alias-a", "alias-b"), entries.map { it.alias })
+
+        // Without the per-alias passwords the keystore must be rejected, not silently accepted:
+        // the store password cannot open either entry, so verification has to fail loudly.
+        try {
+            KeystoreTools.verifyKeystore(file, store)
+            fail("Expected the multi-alias keystore to be rejected without its key passwords")
+        } catch (e: KeystoreException) {
+            assertEquals(KeystoreExceptionCodes.WRONG_KEY_PASSWORD, e.code)
+        }
+    }
+
+    @Test
+    fun `B12 privateKey falls back to the store password and reports which one worked`() {
+        val dir = Fixtures.tempDir("privkey-fallback")
+        val (file, identity) = Fixtures.identity(dir, alias = "shared", password = "shared-password-1")
+        val store = "shared-password-1".toCharArray()
+        val ks = KeystoreTools.load(file, KeystoreTools.TYPE_PKCS12, store)
+
+        // The caller typed a wrong entry password; the store password still opens the entry.
+        val (key, chain) = KeystoreTools.privateKey(ks, identity.alias, "typed-wrong-1".toCharArray(), store)
+        assertEquals(identity.certificate, chain.first())
+        assertNotNull(key)
+
+        // The password that really works is what callers persist.
+        val effective = KeystoreTools.workingKeyPassword(ks, "shared", "typed-wrong-1".toCharArray(), store)
+        assertEquals("shared-password-1", String(effective))
+
+        // A genuinely wrong password is still rejected.
+        try {
+            KeystoreTools.privateKey(ks, "shared", "wrong-1".toCharArray(), "wrong-2".toCharArray())
+            fail("Expected a wrong key password to be rejected")
+        } catch (e: KeystoreException) {
+            assertEquals(KeystoreExceptionCodes.WRONG_KEY_PASSWORD, e.code)
+        }
     }
 }

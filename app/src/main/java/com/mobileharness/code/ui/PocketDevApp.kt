@@ -2618,6 +2618,8 @@ private fun RootScreenHost(
                     onBackupProject = viewModel::backupProjectNow,
                     onRestoreProject = viewModel::restoreProjectFromCloud,
                     onRestoreProjectKeys = viewModel::restoreProjectKeysOnlyFromCloud,
+                    onBindSigningKey = viewModel::bindSigningKeyToProject,
+                    onUnbindSigningKey = viewModel::unbindSigningKeyFromProject,
                     onRefreshProjectStatuses = viewModel::refreshProjectStatuses,
                     onListProjectSlugs = viewModel::listProjectSlugsFromCloud,
                     onLoadExistingProject = viewModel::loadExistingProjectFromCloud,
@@ -2716,6 +2718,8 @@ private fun RootScreenHost(
                         createKey = viewModel::createSigningKey,
                         importKey = viewModel::importSigningKey,
                         deleteKey = viewModel::deleteSigningKey,
+                        unlockKey = viewModel::unlockSigningKey,
+                        reimportKey = viewModel::reimportSigningKey,
                         exportKey = viewModel::exportSigningKey,
                         backup = viewModel::backupSigningKeys,
                         restore = viewModel::restoreSigningKeys,
@@ -3030,7 +3034,8 @@ private fun ProviderSetupScreen(
     var baseUrl by rememberSaveable { mutableStateOf(initial.baseUrl.ifBlank { initial.kind.defaultBaseUrl }) }
     var model by rememberSaveable { mutableStateOf(initial.model.ifBlank { initial.kind.defaultModel }) }
     var dshApi by rememberSaveable { mutableStateOf(initial.dshApi.ifBlank { "anthropic-messages" }) }
-    var apiKey by rememberSaveable { mutableStateOf("") }
+    // Secret: must not enter the saved-state Bundle.
+    var apiKey by remember { mutableStateOf("") }
     var showAgentPicker by rememberSaveable { mutableStateOf(false) }
 
     if (showAgentPicker) {
@@ -3911,6 +3916,8 @@ private fun ProjectsScreen(
     onBackupProject: (String) -> Unit,
     onRestoreProject: (String) -> Unit,
     onRestoreProjectKeys: (String) -> Unit,
+    onBindSigningKey: (String, String) -> Unit,
+    onUnbindSigningKey: (String, String) -> Unit,
     onRefreshProjectStatuses: () -> Unit,
     onListProjectSlugs: (String, String) -> Unit,
     onLoadExistingProject: (String, String, String, String) -> Unit,
@@ -3941,12 +3948,14 @@ private fun ProjectsScreen(
     var selectedKeyId by rememberSaveable { mutableStateOf<String?>(null) }
     var newKeyName by rememberSaveable { mutableStateOf("") }
     var newKeyAlias by rememberSaveable { mutableStateOf("") }
-    var newKeyPassword by rememberSaveable { mutableStateOf("") }
+    // B7: the signing-key password is a secret; never persist it in the saved-state Bundle.
+    var newKeyPassword by remember { mutableStateOf("") }
     var cloudEnabled by rememberSaveable { mutableStateOf(false) }
     var showLoadExisting by rememberSaveable { mutableStateOf(false) }
     var statusProjectId by rememberSaveable { mutableStateOf<String?>(null) }
     var loadConnection by rememberSaveable { mutableStateOf("") }
-    var loadPassphrase by rememberSaveable { mutableStateOf("") }
+    // B7: the backup passphrase is a secret.
+    var loadPassphrase by remember { mutableStateOf("") }
     val projects = state.projects
     val context = LocalContext.current
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -3969,6 +3978,11 @@ private fun ProjectsScreen(
             TopAppBar(
                 modifier = Modifier.padding(top = 8.dp),
                 title = { Row(verticalAlignment = Alignment.CenterVertically) { BrandMark(compact = true); Spacer(Modifier.width(9.dp)); Text("Mobile Harness Code", fontWeight = FontWeight.Bold) } },
+                actions = {
+                    IconButton(onClick = onToggleTheme) {
+                        Icon(Icons.Default.DarkMode, contentDescription = stringResource(R.string.theme_toggle))
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
         },
@@ -4394,7 +4408,13 @@ private fun ProjectsScreen(
                     StatusRow(stringResource(R.string.project_status_github), st?.github)
                     StatusRow(stringResource(R.string.project_status_signiffia), st?.signiffia)
                     StatusRow(stringResource(R.string.project_status_cloud), st?.cloud)
-                    state.projectBackup.message?.let { Text(it, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp) }
+                    state.projectBackup.message?.let {
+                        Text(
+                            it,
+                            color = if (state.projectBackup.messageIsError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                            fontSize = 12.sp,
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         OutlinedButton(onClick = { onRefreshProjectStatuses(); statusProjectId = null }, modifier = Modifier.weight(1f)) {
                             Text(stringResource(R.string.project_status_refresh), fontSize = 12.sp)
@@ -4409,6 +4429,56 @@ private fun ProjectsScreen(
                         }
                         OutlinedButton(onClick = { onRestoreProject(statusProject.id) }, modifier = Modifier.weight(1f)) {
                             Text(stringResource(R.string.project_restore_project), fontSize = 12.sp)
+                        }
+                    }
+                    // Binding an existing vault key to this project. Without this the project can
+                    // never reach "keys saved and verified", so the status lamp stays red forever.
+                    Text(
+                        stringResource(R.string.project_signing_keys_title),
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                    )
+                    val vaultKeys = state.signingVault.keys
+                    if (vaultKeys.isEmpty()) {
+                        Text(
+                            stringResource(R.string.project_signing_keys_empty),
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        vaultKeys.forEach { key ->
+                            val bound = statusProject.signingKeyIds.contains(key.id)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        key.displayName,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        key.primaryAlias + " · " + key.fingerprintSha256.take(17) + "…",
+                                        fontSize = 10.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                TextButton(
+                                    onClick = {
+                                        if (bound) onUnbindSigningKey(statusProject.id, key.id)
+                                        else onBindSigningKey(statusProject.id, key.id)
+                                    },
+                                ) {
+                                    Text(
+                                        stringResource(
+                                            if (bound) R.string.project_signing_key_unbind else R.string.project_signing_key_bind,
+                                        ),
+                                        fontSize = 11.sp,
+                                    )
+                                }
+                            }
                         }
                     }
                 }

@@ -36,6 +36,7 @@ import com.mobileharness.code.data.ProviderConfigStore
 import com.mobileharness.code.data.SavedProviderConfig
 import com.mobileharness.code.devtools.CpuUsageReader
 import com.mobileharness.code.devtools.CrashLogStore
+import com.mobileharness.code.devtools.DebugLog
 import com.mobileharness.code.devtools.DeviceInfo
 import com.mobileharness.code.model.ActivityItem
 import com.mobileharness.code.model.AgentKind
@@ -79,6 +80,7 @@ import com.mobileharness.code.network.ssh.SshShellSession
 import com.mobileharness.code.network.ssh.SshStage
 import com.mobileharness.code.network.ssh.sshSecretStore
 import com.mobileharness.code.permission.PermissionController
+import com.mobileharness.code.permission.PermissionScope
 import com.mobileharness.code.vps.RemoteAuthorization
 import com.mobileharness.code.vps.RemoteCommandRunner
 import com.mobileharness.code.vps.RemoteExecResult
@@ -236,16 +238,21 @@ import com.mobileharness.code.runtime.ContinuationPack
 import com.mobileharness.code.runtime.ContinuationPackBuilder
 import com.mobileharness.code.runtime.toInstruction
 import com.mobileharness.code.signing.AndroidSecretCipher
+import com.mobileharness.code.signing.BackupException
+import com.mobileharness.code.signing.BackupExceptionCodes
 import com.mobileharness.code.signing.BackupManager
 import com.mobileharness.code.signing.KeyImportRequest
 import com.mobileharness.code.signing.KeyRecord
 import com.mobileharness.code.signing.KeyRepository
 import com.mobileharness.code.signing.KeystoreTools
 import com.mobileharness.code.signing.SchemeOptions
+import com.mobileharness.code.signing.SecretCipher
 import com.mobileharness.code.signing.SignatureComparison
 import com.mobileharness.code.signing.SigningEngine
 import com.mobileharness.code.signing.SigningIdentity
 import com.mobileharness.code.signing.SplitArchive
+import com.mobileharness.code.signing.UnavailableSecretCipher
+import com.mobileharness.code.signing.VaultLockedException
 import com.mobileharness.code.signing.VerificationReport
 import com.mobileharness.code.cloud.CloudProviderSpec
 import com.mobileharness.code.cloud.CloudStorageRegistry
@@ -253,6 +260,7 @@ import com.mobileharness.code.cloud.ConnectionKind
 import com.mobileharness.code.cloud.GitStatusInspector
 import com.mobileharness.code.cloud.LocalDirectoryStorageProvider
 import com.mobileharness.code.cloud.ProjectBackupManager
+import com.mobileharness.code.cloud.ProjectBackupOutcome
 import com.mobileharness.code.cloud.ProjectCloudBackup
 import com.mobileharness.code.cloud.ProjectCloudBackupStore
 import com.mobileharness.code.cloud.ProjectStatusEngine
@@ -723,6 +731,8 @@ data class SigningVaultUiState(
     val loading: Boolean = false,
     val busy: Boolean = false,
     val message: String? = null,
+    /** True when [message] describes a failure, so the UI can show it as an error, not a success. */
+    val messageIsError: Boolean = false,
     val report: String? = null,
 )
 
@@ -733,12 +743,16 @@ data class SigningCloudUiState(
     val connected: Boolean = false,
     val busy: Boolean = false,
     val message: String? = null,
+    /** True when [message] describes a failure, so the UI can show it as an error, not a success. */
+    val messageIsError: Boolean = false,
 )
 
 /** State for the per-project cloud backup / restore / load-existing flows. */
 data class ProjectBackupUiState(
     val busy: Boolean = false,
     val message: String? = null,
+    /** True when [message] describes a failure, so the UI can show it as an error, not a success. */
+    val messageIsError: Boolean = false,
     val loadingSlugs: Boolean = false,
     val availableSlugs: List<String> = emptyList(),
 )
@@ -1064,7 +1078,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val installer = RuntimeInstaller(application)
     private val gitProviderManager = GitProviderManager()
     private val templateStore = WebTemplateStore(application)
-    private val signingCipher = AndroidSecretCipher.create(application)
+    // B6: constructing this touches the Android Keystore, which can fail on a broken device.
+    // Lazily created so a keystore problem degrades only the vault, never the whole ViewModel.
+    private val signingCipher: SecretCipher by lazy {
+        runCatching { AndroidSecretCipher.create(getApplication()) }
+            .getOrElse { UnavailableSecretCipher(it) }
+    }
     private val signingKeys by lazy {
         KeyRepository(File(getApplication<Application>().filesDir, "signing-vault"), signingCipher)
     }
@@ -3402,14 +3421,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } ?: null
         val file = File(getApplication<Application>().cacheDir, "signing-" + UUID.randomUUID().toString().take(8) + "-" + (base ?: "input") + suffix)
         resolver.openInputStream(uri)?.use { input -> file.outputStream().use { output -> input.copyTo(output) } }
-            ?: throw IllegalStateException(str(R.string.signing_vault_open_failed))
+            ?: throw UserFacingException(str(R.string.signing_vault_open_failed))
         return file
     }
 
     private fun writeTempToUri(uri: Uri, file: File) {
         getApplication<Application>().contentResolver.openOutputStream(uri)?.use { output ->
             file.inputStream().use { input -> input.copyTo(output) }
-        } ?: throw IllegalStateException(str(R.string.signing_vault_open_failed))
+        } ?: throw UserFacingException(str(R.string.signing_vault_open_failed))
+    }
+
+    /**
+     * Turns a signing/backup failure into a short, actionable message.
+     *
+     * B15: the text always comes from a string resource keyed by a stable error code. The raw
+     * [Throwable.message] is internal diagnostics (and in Serbian) and is never shown to the user.
+     */
+    private fun signingErrorText(e: Throwable): String {
+        // The UI only ever shows copy that a stable code or a UserFacingException provides. The
+        // original throwable is still recorded for diagnosis; DebugLog compiles to a no-op in
+        // release builds, so nothing is written to logcat on a user's device.
+        DebugLog.w("Signing", "Signing/backup failure: ${e.javaClass.simpleName}", e)
+        return SigningErrorText.of(e) { str(it) }
     }
 
     fun refreshSigningKeys() {
@@ -3435,9 +3468,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         countryCode: String,
     ) {
         viewModelScope.launch(Dispatchers.IO) {
+            val trimmedAlias = alias.trim()
+            if (trimmedAlias.isEmpty()) {
+                _state.update {
+                    it.copy(signingVault = it.signingVault.copy(busy = false, messageIsError = true, message = str(R.string.signing_vault_alias_required)))
+                }
+                return@launch
+            }
+            if (password.length < MIN_KEY_PASSWORD_LENGTH) {
+                _state.update {
+                    it.copy(signingVault = it.signingVault.copy(busy = false, messageIsError = true, message = str(R.string.signing_vault_password_too_short)))
+                }
+                return@launch
+            }
             _state.update { it.copy(signingVault = it.signingVault.copy(busy = true, message = null)) }
             val spec = KeystoreTools.KeyGenSpec(
-                alias = alias.trim(),
+                alias = trimmedAlias,
                 password = password.toCharArray(),
                 keyAlgorithm = algorithm,
                 keySize = keySize,
@@ -3457,8 +3503,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         keys = runCatching { signingKeys.list() }.getOrDefault(emptyList()),
                         message = result.fold(
                             onSuccess = { str(R.string.signing_vault_created) },
-                            onFailure = { e -> e.message ?: str(R.string.signing_vault_failed) },
+                            onFailure = { e -> signingErrorText(e) },
                         ),
+                        messageIsError = result.isFailure,
                     ),
                 )
             }
@@ -3491,10 +3538,93 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         keys = runCatching { signingKeys.list() }.getOrDefault(emptyList()),
                         message = result.fold(
                             onSuccess = { str(R.string.signing_vault_imported) },
-                            onFailure = { e -> e.message ?: str(R.string.signing_vault_failed) },
+                            onFailure = { e -> signingErrorText(e) },
                         ),
+                        messageIsError = result.isFailure,
                     ),
                 )
+            }
+            if (result.isSuccess) maybeAutoBackupSigning()
+        }
+    }
+
+    /**
+     * B3: recovers a vault entry whose stored passwords can no longer be decrypted (for example
+     * after the Android Keystore key was lost).
+     *
+     * Only possible when the user knows the keystore passwords and the keystore file is still on
+     * the device — the file itself is never regenerated, and a wrong password changes nothing.
+     */
+    fun unlockSigningKey(id: String, storePassword: String, keyPasswords: Map<String, String>) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (storePassword.isEmpty()) {
+                _state.update {
+                    it.copy(signingVault = it.signingVault.copy(
+                        busy = false,
+                        message = str(R.string.signing_vault_password_required),
+                        messageIsError = true,
+                    ))
+                }
+                return@launch
+            }
+            _state.update { it.copy(signingVault = it.signingVault.copy(busy = true, message = null)) }
+            val result = runCatching {
+                signingKeys.setPasswords(
+                    id = id,
+                    storePassword = storePassword.toCharArray(),
+                    keyPasswords = keyPasswords.mapValues { it.value.toCharArray() },
+                )
+            }
+            _state.update {
+                it.copy(signingVault = it.signingVault.copy(
+                    busy = false,
+                    keys = runCatching { signingKeys.list() }.getOrDefault(emptyList()),
+                    message = result.fold(
+                        onSuccess = { str(R.string.signing_vault_unlocked) },
+                        onFailure = { e -> signingErrorText(e) },
+                    ),
+                    messageIsError = result.isFailure,
+                ))
+            }
+            if (result.isSuccess) maybeAutoBackupSigning()
+        }
+    }
+
+    /**
+     * B3: replaces the stored file of an existing key with a fresh copy of the *same* key.
+     *
+     * Keeps the record id (so project bindings survive) and refuses a keystore that contains a
+     * different key, so no duplicate entry and no orphan file can be created.
+     */
+    fun reimportSigningKey(id: String, uri: Uri, storePassword: String, keyPasswords: Map<String, String>) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _state.update { it.copy(signingVault = it.signingVault.copy(busy = true, message = null)) }
+            val result = runCatching {
+                val source = copyUriToTemp(uri, ".keystore")
+                try {
+                    signingKeys.reimportKeystore(
+                        id = id,
+                        request = KeyImportRequest(
+                            sourceFile = source,
+                            displayName = "",
+                            storePassword = storePassword.toCharArray(),
+                            keyPasswords = keyPasswords.mapValues { it.value.toCharArray() },
+                        ),
+                    )
+                } finally {
+                    source.delete()
+                }
+            }
+            _state.update {
+                it.copy(signingVault = it.signingVault.copy(
+                    busy = false,
+                    keys = runCatching { signingKeys.list() }.getOrDefault(emptyList()),
+                    message = result.fold(
+                        onSuccess = { str(R.string.signing_vault_repaired) },
+                        onFailure = { e -> signingErrorText(e) },
+                    ),
+                    messageIsError = result.isFailure,
+                ))
             }
             if (result.isSuccess) maybeAutoBackupSigning()
         }
@@ -3509,8 +3639,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         keys = runCatching { signingKeys.list() }.getOrDefault(emptyList()),
                         message = result.fold(
                             onSuccess = { str(R.string.signing_vault_deleted) },
-                            onFailure = { e -> e.message ?: str(R.string.signing_vault_failed) },
+                            onFailure = { e -> signingErrorText(e) },
                         ),
+                        messageIsError = result.isFailure,
                     ),
                 )
             }
@@ -3521,18 +3652,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun exportSigningKey(id: String, uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
             val result = runCatching {
-                val record = signingKeys.get(id) ?: throw IllegalStateException(str(R.string.signing_vault_missing))
+                val record = signingKeys.get(id) ?: throw UserFacingException(str(R.string.signing_vault_missing))
                 getApplication<Application>().contentResolver.openOutputStream(uri)?.use { output ->
                     signingKeys.exportKeystore(record, output)
-                } ?: throw IllegalStateException(str(R.string.signing_vault_open_failed))
+                } ?: throw UserFacingException(str(R.string.signing_vault_open_failed))
             }
             _state.update {
                 it.copy(
                     signingVault = it.signingVault.copy(
                         message = result.fold(
                             onSuccess = { str(R.string.signing_vault_exported) },
-                            onFailure = { e -> e.message ?: str(R.string.signing_vault_failed) },
+                            onFailure = { e -> signingErrorText(e) },
                         ),
+                        messageIsError = result.isFailure,
                     ),
                 )
             }
@@ -3544,11 +3676,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _state.update { it.copy(signingVault = it.signingVault.copy(busy = true, message = null)) }
             val result = runCatching {
                 val file = File(getApplication<Application>().cacheDir, "backup-" + UUID.randomUUID().toString().take(8) + ".sgnbak")
+                val checkFile = File(getApplication<Application>().cacheDir, "backup-check-" + UUID.randomUUID().toString().take(8) + ".sgnbak")
                 try {
-                    BackupManager.write(file, passphrase.toCharArray(), signingKeys.backupEntries(signingKeys.list()))
+                    val entries = signingKeys.backupEntries(signingKeys.list())
+                    BackupManager.write(file, passphrase.toCharArray(), entries)
                     writeTempToUri(uri, file)
+                    // B8: the write above only proves the cache copy. Read the bytes back from the
+                    // SAF destination and decrypt them with the same passphrase, so a provider that
+                    // truncated or dropped the upload cannot be reported as a successful backup.
+                    checkFile.delete()
+                    val resolver = getApplication<Application>().contentResolver
+                    resolver.openInputStream(uri)?.use { input ->
+                        checkFile.outputStream().use { output -> input.copyTo(output) }
+                    } ?: throw UserFacingException(str(R.string.signing_vault_open_failed))
+                    if (!BackupManager.isBackupFile(checkFile)) {
+                        throw BackupException(
+                            "Napisani backup se ne može pročitati sa izabrane lokacije.",
+                            code = BackupExceptionCodes.INVALID_BACKUP,
+                        )
+                    }
+                    val reread = BackupManager.read(
+                        checkFile,
+                        passphrase.toCharArray(),
+                        verifyKeys = true,
+                        tempDir = getApplication<Application>().cacheDir,
+                    )
+                    if (reread.keys.size != entries.size) {
+                        throw BackupException(
+                            "Napisani backup se ne može pročitati sa izabrane lokacije.",
+                            code = BackupExceptionCodes.INVALID_BACKUP,
+                        )
+                    }
                 } finally {
                     file.delete()
+                    checkFile.delete()
                 }
             }
             _state.update {
@@ -3557,8 +3718,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         busy = false,
                         message = result.fold(
                             onSuccess = { str(R.string.signing_vault_backed_up) },
-                            onFailure = { e -> e.message ?: str(R.string.signing_vault_failed) },
+                            onFailure = { e -> signingErrorText(e) },
                         ),
+                        messageIsError = result.isFailure,
                     ),
                 )
             }
@@ -3584,8 +3746,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         keys = runCatching { signingKeys.list() }.getOrDefault(emptyList()),
                         message = result.fold(
                             onSuccess = { str(R.string.signing_vault_restored) },
-                            onFailure = { e -> e.message ?: str(R.string.signing_vault_failed) },
+                            onFailure = { e -> signingErrorText(e) },
                         ),
+                        messageIsError = result.isFailure,
                     ),
                 )
             }
@@ -3657,8 +3820,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setSigningCloudPassphrase(passphrase: String) {
-        val enc = if (passphrase.isBlank()) "" else signingCipher.encrypt(passphrase)
-        saveCloudConfig(cloudConfig().copy(passphraseEnc = enc))
+        // B5: the Android Keystore can fail; report it instead of crashing from a Compose onClick.
+        val enc = runCatching { if (passphrase.isBlank()) "" else signingCipher.encrypt(passphrase) }
+        if (enc.isFailure) {
+            saveCloudConfig(cloudConfig().copy(passphraseEnc = ""))
+            refreshSigningCloudState()
+            _state.update {
+                it.copy(signingCloud = it.signingCloud.copy(
+                    message = signingErrorText(enc.exceptionOrNull() ?: VaultLockedException("")),
+                    messageIsError = true,
+                ))
+            }
+            return
+        }
+        saveCloudConfig(cloudConfig().copy(passphraseEnc = enc.getOrDefault("")))
         refreshSigningCloudState()
     }
 
@@ -3679,8 +3854,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     connected = result.isSuccess,
                     message = result.fold(
                         onSuccess = { str(R.string.signing_cloud_connected) },
-                        onFailure = { e -> e.message ?: str(R.string.signing_cloud_failed) },
+                        onFailure = { e -> signingErrorText(e) },
                     ),
+                    messageIsError = result.isFailure,
                 ))
             }
         }
@@ -3698,7 +3874,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val provider = CloudStorageRegistry.create(config.providerId, config.connection)
                 if (!provider.isConnected) provider.connect()
                 val passphrase = signingCipher.decrypt(config.passphraseEnc)?.toCharArray()
-                    ?: throw IllegalStateException(str(R.string.signing_cloud_passphrase_missing))
+                    ?: throw UserFacingException(str(R.string.signing_cloud_passphrase_missing))
                 try {
                     signingCloudManager.restore(provider, passphrase, cloudTempDir())
                 } finally {
@@ -3712,8 +3888,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         busy = false,
                         message = result.fold(
                             onSuccess = { outcome -> str(R.string.signing_cloud_restored, outcome.restored) },
-                            onFailure = { e -> e.message ?: str(R.string.signing_cloud_failed) },
+                            onFailure = { e -> signingErrorText(e) },
                         ),
+                        messageIsError = result.isFailure,
                     ),
                 )
             }
@@ -3728,18 +3905,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun maybeAutoBackupSigning() {
         val config = cloudConfig()
         if (!config.enabled || !config.passphraseConfigured || config.connection.isBlank()) return
-        viewModelScope.launch(Dispatchers.IO) { runCloudBackup() }
+        // B13: reading the vault index is disk I/O; never do it on the caller's (main) thread.
+        viewModelScope.launch(Dispatchers.IO) {
+            if (runCatching { signingKeys.list() }.getOrDefault(emptyList()).isEmpty()) return@launch
+            runCloudBackup()
+        }
     }
 
     private fun runCloudBackup() {
         if (_state.value.signingCloud.busy) return
+        val vaultKeys = runCatching { signingKeys.list() }.getOrDefault(emptyList())
+        if (vaultKeys.isEmpty()) {
+            // Nothing to encrypt/upload: say exactly what is missing instead of a provider error.
+            _state.update {
+                it.copy(signingCloud = it.signingCloud.copy(
+                    busy = false,
+                    message = str(R.string.signing_cloud_no_keys),
+                    messageIsError = true,
+                ))
+            }
+            return
+        }
         _state.update { it.copy(signingCloud = it.signingCloud.copy(busy = true, message = null)) }
         val config = cloudConfig()
         val result = runCatching {
             val provider = CloudStorageRegistry.create(config.providerId, config.connection)
             if (!provider.isConnected) provider.connect()
             val passphrase = signingCipher.decrypt(config.passphraseEnc)?.toCharArray()
-                ?: throw IllegalStateException(str(R.string.signing_cloud_passphrase_missing))
+                ?: throw UserFacingException(str(R.string.signing_cloud_passphrase_missing))
             try {
                 signingCloudManager.backup(provider, passphrase, config.keepVersions, cloudTempDir())
             } finally {
@@ -3756,16 +3949,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ))
             },
             onFailure = { e ->
-                saveCloudConfig(config.copy(lastBackupError = e.message ?: e.javaClass.simpleName))
+                saveCloudConfig(config.copy(lastBackupError = signingErrorText(e)))
             },
         )
         _state.update {
             it.copy(signingCloud = it.signingCloud.copy(
                 busy = false,
                 message = result.fold(
-                    onSuccess = { outcome -> str(R.string.signing_cloud_backed_up, outcome.keyCount) },
-                    onFailure = { e -> e.message ?: str(R.string.signing_cloud_failed) },
+                    onSuccess = { outcome ->
+                        // B14: the upload succeeded; only cleanup of old versions failed.
+                        if (outcome.pruneError != null) {
+                            str(R.string.signing_cloud_backed_up_prune_warning, outcome.keyCount)
+                        } else {
+                            str(R.string.signing_cloud_backed_up, outcome.keyCount)
+                        }
+                    },
+                    onFailure = { e -> signingErrorText(e) },
                 ),
+                messageIsError = result.isFailure,
             ))
         }
     }
@@ -3832,14 +4033,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setProjectCloudPassphrase(projectId: String, passphrase: String) {
-        val enc = if (passphrase.isBlank()) "" else signingCipher.encrypt(passphrase)
+        // B5: same as the vault passphrase - a keystore failure must not take the app down.
+        val enc = runCatching { if (passphrase.isBlank()) "" else signingCipher.encrypt(passphrase) }
+            .getOrElse { error ->
+                _state.update {
+                    it.copy(projectBackup = it.projectBackup.copy(
+                        message = signingErrorText(error),
+                        messageIsError = true,
+                    ))
+                }
+                return
+            }
         saveProjectCloudConfig(projectId, projectCloudConfig(projectId).copy(passphraseEnc = enc))
     }
 
     fun bindSigningKeyToProject(projectId: String, keyId: String) {
         val project = _state.value.projects.firstOrNull { it.id == projectId } ?: return
-        replaceProject(project.copy(signingKeyIds = (project.signingKeyIds + keyId).distinct()))
-        refreshProjectStatuses()
+        // B9: only ever bind a key that is actually in the vault, never an arbitrary id.
+        viewModelScope.launch(Dispatchers.IO) {
+            val record = runCatching { signingKeys.get(keyId) }.getOrNull()
+            if (record == null) {
+                _state.update {
+                    it.copy(projectBackup = it.projectBackup.copy(
+                        message = str(R.string.project_signing_key_missing),
+                        messageIsError = true,
+                    ))
+                }
+                return@launch
+            }
+            withContext(Dispatchers.Main) {
+                val current = _state.value.projects.firstOrNull { it.id == projectId } ?: return@withContext
+                replaceProject(
+                    current.copy(signingKeyIds = (current.signingKeyIds + record.id).distinct()),
+                )
+                refreshProjectStatuses()
+            }
+        }
     }
 
     fun unbindSigningKeyFromProject(projectId: String, keyId: String) {
@@ -3863,7 +4092,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     busy = false,
                     message = result.fold(
                         onSuccess = { str(R.string.project_cloud_connected) },
-                        onFailure = { e -> e.message ?: str(R.string.project_cloud_connect_failed) },
+                        onFailure = { e -> signingErrorText(e) },
                     ),
                 ))
             }
@@ -3895,7 +4124,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val provider = CloudStorageRegistry.create(config.providerId, config.connection)
             if (!provider.isConnected) provider.connect()
             val passphrase = signingCipher.decrypt(config.passphraseEnc)?.toCharArray()
-                ?: throw IllegalStateException(str(R.string.signing_cloud_passphrase_missing))
+                ?: throw UserFacingException(str(R.string.signing_cloud_passphrase_missing))
             try {
                 projectBackupManager.backup(
                     provider, project, projectWorkspaceRoot(project), entries,
@@ -3914,7 +4143,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ))
             },
             onFailure = { e ->
-                saveProjectCloudConfig(projectId, config.copy(lastBackupError = e.message ?: e.javaClass.simpleName))
+                saveProjectCloudConfig(projectId, config.copy(lastBackupError = signingErrorText(e)))
             },
         )
         refreshProjectStatuses()
@@ -3922,11 +4151,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(projectBackup = it.projectBackup.copy(
                 busy = false,
                 message = result.fold(
-                    onSuccess = { str(R.string.project_backup_done) },
-                    onFailure = { e -> e.message ?: str(R.string.project_backup_failed) },
+                    onSuccess = { outcome -> projectBackupMessage(outcome) },
+                    onFailure = { e -> signingErrorText(e) },
                 ),
             ))
         }
+    }
+
+    /**
+     * Builds the backup confirmation. A backup is never described as complete when it silently
+     * dropped files: private signing keys and symlinks are excluded on purpose, so the user is
+     * told exactly how many items were left out and which ones.
+     */
+    private fun projectBackupMessage(outcome: ProjectBackupOutcome): String {
+        val done = str(R.string.project_backup_done)
+        if (outcome.omittedCount <= 0) return done
+        val shown = outcome.omittedSamples.take(PROJECT_BACKUP_OMISSION_SAMPLES)
+        val remaining = outcome.omittedCount - shown.size
+        val detail = if (remaining > 0) {
+            shown.joinToString(", ") + " " + str(R.string.project_backup_omitted_more, remaining)
+        } else {
+            shown.joinToString(", ")
+        }
+        return str(R.string.project_backup_omitted, outcome.omittedCount, detail)
     }
 
     /** Restores the newest backup for a project: source + `.git` + bound keys (fingerprints verified). */
@@ -3943,7 +4190,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val provider = CloudStorageRegistry.create(config.providerId, config.connection)
                 if (!provider.isConnected) provider.connect()
                 val passphrase = signingCipher.decrypt(config.passphraseEnc)?.toCharArray()
-                    ?: throw IllegalStateException(str(R.string.signing_cloud_passphrase_missing))
+                    ?: throw UserFacingException(str(R.string.signing_cloud_passphrase_missing))
                 try {
                     val outcome = projectBackupManager.restore(
                         provider, project.slug, passphrase, projectWorkspaceRoot(project), cloudTempDir(),
@@ -3963,7 +4210,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     busy = false,
                     message = result.fold(
                         onSuccess = { str(R.string.project_restore_done) },
-                        onFailure = { e -> e.message ?: str(R.string.project_restore_failed) },
+                        onFailure = { e -> signingErrorText(e) },
                     ),
                 ))
             }
@@ -3984,7 +4231,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val provider = CloudStorageRegistry.create(config.providerId, config.connection)
                 if (!provider.isConnected) provider.connect()
                 val passphrase = signingCipher.decrypt(config.passphraseEnc)?.toCharArray()
-                    ?: throw IllegalStateException(str(R.string.signing_cloud_passphrase_missing))
+                    ?: throw UserFacingException(str(R.string.signing_cloud_passphrase_missing))
                 try {
                     val keys = projectBackupManager.restoreKeysOnly(provider, project.slug, passphrase, cloudTempDir())
                     remapBoundKeys(project.signingKeyIds, keys)
@@ -4002,7 +4249,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     busy = false,
                     message = result.fold(
                         onSuccess = { str(R.string.project_restored_keys) },
-                        onFailure = { e -> e.message ?: str(R.string.project_restore_failed) },
+                        onFailure = { e -> signingErrorText(e) },
                     ),
                 ))
             }
@@ -4029,7 +4276,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(projectBackup = it.projectBackup.copy(
                     loadingSlugs = false,
                     availableSlugs = result.getOrDefault(emptyList()),
-                    message = result.fold({ null }, { e -> e.message }),
+                    message = result.exceptionOrNull()?.let { e -> signingErrorText(e) },
                 ))
             }
         }
@@ -4074,7 +4321,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 refreshProjectStatuses()
             }.onFailure { e ->
                 _state.update {
-                    it.copy(projectBackup = it.projectBackup.copy(busy = false, message = e.message ?: str(R.string.project_restore_failed)))
+                    it.copy(projectBackup = it.projectBackup.copy(busy = false, message = signingErrorText(e)))
                 }
             }
         }
@@ -4090,7 +4337,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_state.value.releaseUi.running) return
         viewModelScope.launch(Dispatchers.IO) {
             val resolved = runCatching {
-                val record = signingKeys.get(keyId) ?: throw IllegalStateException(str(R.string.signing_vault_missing))
+                val record = signingKeys.get(keyId) ?: throw UserFacingException(str(R.string.signing_vault_missing))
                 val effectiveAlias = alias?.takeIf { it.isNotBlank() } ?: record.primaryAlias
                 val (store, keys) = signingKeys.passwords(record)
                 val file = signingKeys.keystoreFile(record)
@@ -4103,7 +4350,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             val config = resolved.getOrElse { e ->
-                _state.update { it.copy(releaseUi = it.releaseUi.copy(message = e.message ?: str(R.string.signing_vault_failed))) }
+                _state.update { it.copy(releaseUi = it.releaseUi.copy(message = signingErrorText(e))) }
                 return@launch
             }
             _state.update {
@@ -4144,7 +4391,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val result = runCatching {
                 val input = copyUriToTemp(inputUri, ".artifact")
                 try {
-                    val record = signingKeys.get(keyId) ?: throw IllegalStateException(str(R.string.signing_vault_missing))
+                    val record = signingKeys.get(keyId) ?: throw UserFacingException(str(R.string.signing_vault_missing))
                     val effectiveAlias = alias?.takeIf { it.isNotBlank() } ?: record.primaryAlias
                     val identity = signingKeys.resolveIdentity(record, effectiveAlias)
                     val schemes = SchemeOptions(v1 = v1, v2 = v2, v3 = v3, v4 = v4)
@@ -4174,7 +4421,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     signingVault = it.signingVault.copy(
                         busy = false,
                         report = result.getOrNull(),
-                        message = result.exceptionOrNull()?.message ?: str(R.string.signing_vault_signed),
+                        message = result.exceptionOrNull()?.let { e -> signingErrorText(e) } ?: str(R.string.signing_vault_signed),
+                        messageIsError = result.isFailure,
                     ),
                 )
             }
@@ -4203,7 +4451,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     signingVault = it.signingVault.copy(
                         busy = false,
                         report = result.getOrNull(),
-                        message = if (result.isSuccess) null else (result.exceptionOrNull()?.message ?: str(R.string.signing_vault_failed)),
+                        message = if (result.isSuccess) null else signingErrorText(result.exceptionOrNull() ?: IllegalStateException()),
+                        messageIsError = result.isFailure,
                     ),
                 )
             }
@@ -4232,7 +4481,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     signingVault = it.signingVault.copy(
                         busy = false,
                         report = result.getOrNull(),
-                        message = if (result.isSuccess) null else (result.exceptionOrNull()?.message ?: str(R.string.signing_vault_failed)),
+                        message = if (result.isSuccess) null else signingErrorText(result.exceptionOrNull() ?: IllegalStateException()),
+                        messageIsError = result.isFailure,
                     ),
                 )
             }
@@ -4904,12 +5154,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ResearchSource.TAVILY, ResearchSource.BRAVE, ResearchSource.SERPER, ResearchSource.SERPAPI,
             )
             val eco = _state.value.ecoModeEnabled
+            // There is no research-key store yet, so no keyed connector can be attempted. Rather
+            // than pretending this is a full multi-provider pass, the report says so explicitly.
+            val keys = emptyMap<ResearchSource, String>()
+            val keyedUsable = priority.filter { source ->
+                val connector = registry.get(source) ?: return@filter false
+                connector.requiresKey() && !keys[source].isNullOrBlank()
+            }
             val engine = DeepResearchEngine(search = { q ->
-                providerRegistry.search(q, emptyMap(), priority, ResearchPolicy.maxResults(eco))
+                providerRegistry.search(q, keys, priority, ResearchPolicy.maxResults(eco))
             })
             val report = engine.research(query, depth)
+            val disclosure = if (keyedUsable.isEmpty()) "\n\n" + str(R.string.research_keyless_only) else ""
             withContext(Dispatchers.Main) {
-                _state.update { it.copy(researchRunning = false, researchReport = report.render()) }
+                _state.update { it.copy(researchRunning = false, researchReport = report.render() + disclosure) }
             }
         }
     }
@@ -6276,6 +6534,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         claudeRuntime.configureProjectRoot(projectId, rootPath)
         dshRuntime.configureProjectRoot(projectId, rootPath)
         antigravityRuntime.configureProjectRoot(projectId, rootPath)
+        publishPermissionScope(projectId, rootPath)
+    }
+
+    /**
+     * Publishes the REAL runtime scope to [PermissionController]: the canonical workspace root of
+     * the active project plus the hosts the app is allowed to reach.
+     *
+     * Without this the policy's out-of-workspace / untrusted-destination hard blocks could never
+     * fire, because [PermissionController.decide] would always see an empty scope. Publishing it
+     * here (the same place the bridges learn their root) keeps a single source of truth; closing
+     * the project withdraws it again via [clearPermissionScope].
+     */
+    private fun publishPermissionScope(projectId: String, rootPath: String) {
+        runCatching {
+            PermissionController.initialize(getApplication())
+            val base = File(getApplication<Application>().filesDir, "workspaces/$projectId").canonicalPath
+            val root = PermissionScope.workspaceRoot(base, rootPath)
+            if (root == null) {
+                PermissionController.clearRuntimeScope()
+                return@runCatching
+            }
+            val state = _state.value
+            PermissionController.setRuntimeScope(
+                workspaceRoots = setOf(root),
+                trustedHosts = PermissionScope.hostsFrom(
+                    state.mcpServers.map { it.url } + state.sshProfiles.map { it.host },
+                ),
+            )
+        }
+    }
+
+    /** Withdraws the published workspace scope (project closed / deleted). */
+    private fun clearPermissionScope() {
+        runCatching { PermissionController.clearRuntimeScope() }
     }
 
     init {
@@ -6489,7 +6781,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             autoPingApi()
             checkForAppUpdate()
         } else {
-            showStartupError(result.exceptionOrNull() ?: IllegalStateException(str(R.string.vm_initialization_failed)))
+            showStartupError(result.exceptionOrNull() ?: UserFacingException(str(R.string.vm_initialization_failed)))
         }
     }
 
@@ -7427,6 +7719,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
+        // No project is active any more, so no workspace path may be treated as in-scope.
+        clearPermissionScope()
+
         _state.update {
             it.copy(
                 activeProject = null,
@@ -7617,7 +7912,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         createProject(name, listOf(record.id), cloudEnabled)
                     }
                 }.onFailure { error ->
-                    _state.update { it.copy(toastMessage = error.message ?: str(R.string.signing_vault_failed)) }
+                    _state.update { it.copy(toastMessage = signingErrorText(error)) }
                 }
             }
         }
@@ -10463,6 +10758,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     companion object {
+        /** KeystoreTools rejects shorter key passwords; validate early with a localised message. */
+        private const val MIN_KEY_PASSWORD_LENGTH = 6
+        /** How many omitted project-backup paths are shown before the message is truncated. */
+        private const val PROJECT_BACKUP_OMISSION_SAMPLES = 5
         /** A long-running agent can poll a managed command hundreds of times. Keep the chat
          * responsive by retaining the latest useful steps instead of composing an unbounded list. */
         private const val MAX_VISIBLE_WORK_ITEMS = 32

@@ -31,7 +31,9 @@ import com.mobileharness.code.permission.DestructiveOpClassifier
 import com.mobileharness.code.permission.PermissionController
 import com.mobileharness.code.permission.PermissionDecision
 import com.mobileharness.code.permission.PermissionRequest
+import com.mobileharness.code.permission.PermissionScope
 import com.mobileharness.code.permission.PermissionSubject
+import com.mobileharness.code.skills.SkillPolicy
 import java.io.File
 import java.io.RandomAccessFile
 import java.security.MessageDigest
@@ -149,6 +151,7 @@ class ClaudeRuntimeBridge(
     @Volatile private var sawMutatingTool: Boolean = false
     @Volatile private var lastSessionId: String? = null
     @Volatile private var activeProjectSlug: String? = null
+    @Volatile private var activeProjectId: String? = null
     @Volatile private var taskStartedAtElapsedRealtime: Long = 0L
     @Volatile private var lastForegroundProgressAt: Long = 0L
     @Volatile private var foregroundResultPosted: Boolean = false
@@ -212,6 +215,7 @@ class ClaudeRuntimeBridge(
         activeModel = provider.model
         userStopRequested = false
         activeProjectSlug = projectSlug
+        activeProjectId = projectId
         taskStartedAtElapsedRealtime = android.os.SystemClock.elapsedRealtime()
         lastForegroundProgressAt = 0L
         foregroundResultPosted = false
@@ -299,10 +303,20 @@ class ClaudeRuntimeBridge(
 
             // Build a context-aware prompt that includes conversation history
             val guestWorkspacePath = "/workspace/$projectSlug"
+            val prefs = AppPreferences(context)
+            // Installed SKILL.md skills were previously shown in the UI but never reached the
+            // agent. They are injected here (bounded per skill and overall) only when the user has
+            // the skill system switched on.
+            val skillsBlock = runCatching {
+                if (!prefs.skillsEnabled) "" else
+                    SkillPolicy.buildInstructionBlock(prefs.loadSkills()) +
+                        SkillPolicy.buildInstalledInstructionBlock(prefs.loadInstalledSkills(), featureEnabled = true)
+            }.getOrDefault("")
+            val contextualPrompt = buildContextPrompt(prompt, conversationHistory, guestWorkspacePath, projectKind) + skillsBlock
             val contextPrompt = AutoPrompt.apply(
-                contextPrompt = buildContextPrompt(prompt, conversationHistory, guestWorkspacePath, projectKind),
+                contextPrompt = contextualPrompt,
                 rawTask = prompt,
-                enabled = AppPreferences(context).autoPromptEnabled,
+                enabled = prefs.autoPromptEnabled,
                 engine = promptEngine,
                 workspaceDir = workspace,
                 agentKind = "claude",
@@ -600,12 +614,21 @@ class ClaudeRuntimeBridge(
                         .ifBlank { "$toolName running in project" }
                     val destructive = DestructiveOpClassifier.isDestructive(null, command)
 
+                    // Translate the agent's guest path (if any) onto the host path the central
+                    // policy can check, so the out-of-workspace hard block actually applies.
+                    val hostWorkspace = activeProjectId?.let { runCatching { ensureWorkspace(it).path }.getOrNull() }
+                    val guestRoot = "/workspace/${activeProjectSlug.orEmpty()}"
+                    val targetPath = paths.firstNotNullOfOrNull { raw ->
+                        PermissionScope.hostTargetFor(hostWorkspace, guestRoot, raw)
+                    }
+
                     val request = PermissionRequest(
                         subject = PermissionSubject.TOOL,
                         subjectId = toolName,
                         operation = command ?: toolName,
                         mutating = true,
                         destructive = destructive,
+                        targetPath = targetPath,
                     )
 
                     when (val decision = PermissionController.decide(request)) {

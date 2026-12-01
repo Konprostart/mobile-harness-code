@@ -113,7 +113,13 @@ class TelegramCommandRouter(context: Context) {
         },
         appVersionName = BuildConfig.VERSION_NAME,
         appVersionCode = BuildConfig.VERSION_CODE,
-    ).createBackup(output.outputStream().buffered(), password.toCharArray())
+    ).createBackup(
+        output.outputStream().buffered(),
+        password.toCharArray(),
+        // The archive is uploaded to a Telegram chat, so it must not carry the app-private signing
+        // keystore. Projects and settings are still backed up; the key stays on the device.
+        includeSigningMaterial = false,
+    )
 
     private suspend fun handleApk(): TelegramReply = withContext(Dispatchers.IO) {
         val info = fetchLatestRelease()

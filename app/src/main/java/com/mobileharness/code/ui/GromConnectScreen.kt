@@ -202,7 +202,7 @@ fun GromConnectSettings() {
                 OutlinedButton(onClick = { scope.launch { manager.reconnect() } }, modifier = Modifier.weight(1f)) {
                     Text(stringResource(R.string.grom_reconnect))
                 }
-                OutlinedButton(onClick = { manager.disconnect() }, modifier = Modifier.weight(1f)) {
+                OutlinedButton(onClick = { manager.setEnabled(false) }, modifier = Modifier.weight(1f)) {
                     Text(stringResource(R.string.grom_disconnect))
                 }
             }

@@ -650,7 +650,7 @@
     <string name="invite_code_missing">Generating…</string>
     <string name="invite_copied">Code copied</string>
     <string name="invite_copy_code">Copy code</string>
-    <string name="invite_status_active">Active — ready for future crypto rewards</string>
+    <string name="invite_status_active">رمز دعوة لهذا الجهاز فقط — المكافآت غير مفعّلة</string>
     <string name="invite_share_count_label">Invites shared: %1$d</string>
     <string name="invite_redeem_title">Enter invite code</string>
     <string name="invite_redeem_hint">e.g. MHC-7K9Q2P</string>
@@ -697,5 +697,6 @@
     <string name="workspace_tools_subtitle">اسمح للمساعد بالبحث في ملفات مساحة عملك الخاصة وقراءتها ورسم خريطتها (للقراءة فقط، لا تغادر الجهاز أبدًا).</string>
     <string name="skills_title">المهارات</string>
     <string name="skills_subtitle">حزم تعليمات اختيارية تشكّل طريقة إجابة المساعد.</string>
-    <string name="vps_plan_destructive_approve_step">الموافقة على الخطوة المدمِّرة {step}</string>
+    <string name="vps_plan_destructive_approve_step">الموافقة على الخطوة المدمِّرة %1$d</string>
+    <string name="release_signing_vault_hint">للاحتفاظ بالمفتاح وكلماته السرية على هذا الهاتف، استورده إلى خزنة مفاتيح التوقيع أدناه.</string>
 </resources>

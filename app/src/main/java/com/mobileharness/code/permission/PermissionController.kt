@@ -29,10 +29,40 @@ object PermissionController {
         store = s
     }
 
+    /**
+     * Runtime scope of the currently active work: the canonical project workspace roots the agent
+     * may touch and the hosts considered trusted for outbound traffic.
+     *
+     * Published by the ViewModel whenever the active project changes ([setRuntimeScope]) and
+     * withdrawn when it closes ([clearRuntimeScope]). Empty sets mean "no scope published", which
+     * [PermissionPolicy] treats fail-closed for path/host targets.
+     */
+    @Volatile
+    private var runtimeScope: PermissionPolicy.Context = PermissionPolicy.Context()
+
+    /** (Re)publishes the active workspace/host scope used by every [decide] call. */
+    fun setRuntimeScope(workspaceRoots: Set<String>, trustedHosts: Set<String> = emptySet()) {
+        runtimeScope = PermissionScope.context(workspaceRoots, trustedHosts)
+    }
+
+    /** Withdraws the published scope, e.g. when the project closes. */
+    fun clearRuntimeScope() {
+        runtimeScope = PermissionPolicy.Context()
+    }
+
+    /** The scope currently in force (mainly for diagnostics and tests). */
+    fun currentScope(): PermissionPolicy.Context = runtimeScope
+
     /** Resolves a request against the current rule set + emergency-stop state, and audits it. */
     fun decide(request: PermissionRequest): PermissionDecision {
         val s = store ?: PermissionStore()
-        val decision = PermissionPolicy.decide(request, s.snapshot(), emergencyStop.toContext())
+        val scope = runtimeScope
+        val context = PermissionPolicy.Context(
+            emergencyStopped = emergencyStop.engaged,
+            workspaceRoots = scope.workspaceRoots,
+            trustedHosts = scope.trustedHosts,
+        )
+        val decision = PermissionPolicy.decide(request, s.snapshot(), context)
         auditLog.record(request, decision)
         if (decision is PermissionDecision.Allowed && decision.ruleId != null) {
             // One-shot grants are consumed on use.

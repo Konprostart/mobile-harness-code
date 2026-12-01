@@ -135,12 +135,17 @@ class SidekickEngine(
     }
 
     /**
-     * Appends the opt-in skill instructions when the skill system is enabled. Fail-closed: the
-     * block is blank unless the user enabled the feature and at least one valid skill is on.
+     * Appends the opt-in skill instructions when the skill system is enabled — both the legacy
+     * curated skills and the installed SKILL.md skills, which previously never reached any prompt.
+     * Fail-closed: every block is blank unless the feature is on and at least one valid skill is on.
      */
     private fun withSkillsInstruction(prompt: String): String {
         if (!preferences.skillsEnabled) return prompt
-        val block = SkillPolicy.buildInstructionBlock(preferences.loadSkills())
+        val legacy = SkillPolicy.buildInstructionBlock(preferences.loadSkills())
+        val installed = runCatching {
+            SkillPolicy.buildInstalledInstructionBlock(preferences.loadInstalledSkills(), featureEnabled = true)
+        }.getOrDefault("")
+        val block = legacy + installed
         return if (block.isBlank()) prompt else prompt + block
     }
 

@@ -67,9 +67,13 @@ object AccountPolicy {
 
 /**
  * A local, password-based Mobile Harness account. There is no server: the "account" is a named
- * identity whose master password encrypts the portable `.mhbackup` (see the backup package).
- * Only a salted PBKDF2 verifier is persisted — the password itself lives in memory for the
- * duration of a dialog and is wiped afterward.
+ * identity for this device.
+ *
+ * The master password is only *verified* locally — a salted PBKDF2 verifier is persisted and the
+ * plaintext password is wiped after the dialog. It is deliberately NOT a key: the portable
+ * `.mhbackup` is encrypted with the backup password entered when that file is created (see the
+ * backup package), so changing or forgetting the account password cannot lock anyone out of an
+ * existing backup.
  */
 class AccountManager(context: Context, private val iterations: Int = AccountCrypto.ITERATIONS) {
     private val preferences = context.getSharedPreferences("pocket_account", Context.MODE_PRIVATE)

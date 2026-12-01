@@ -517,6 +517,7 @@
     <string name="release_signing_title">Release &amp; Signing</string>
     <string name="release_signing_subtitle">Build, sign, verify and checksum a release APK</string>
     <string name="release_signing_password_note">Passwords are held in memory only and passed to the signer via environment variables — never stored or logged.</string>
+    <string name="release_signing_vault_hint">To keep a key and its passwords on this phone, import it into the Signing Key Vault below.</string>
     <string name="release_signing_keystore_choose">Choose keystore…</string>
     <string name="release_signing_keystore_none">No keystore selected</string>
     <string name="release_signing_keystore_label">Keystore</string>
@@ -576,10 +577,57 @@
     <string name="signing_cloud_keep_versions" translatable="false">Keep versions</string>
     <string name="signing_cloud_error" translatable="false">Last error: %1$s</string>
     <string name="signing_cloud_key_count" translatable="false">%1$d key(s) in last backup</string>
+    <string name="signing_cloud_no_keys" translatable="false">No signing keys in the vault yet. Create or import a key under Settings → Signing Key Vault first.</string>
+    <string name="signing_cloud_no_backups" translatable="false">No signing-key backups found in the selected storage yet.</string>
+    <string name="signing_cloud_vault_empty" translatable="false">%1$d key(s) in the vault — ready to back up.</string>
+    <string name="signing_vault_password_hint" translatable="false">At least 6 characters. The password is stored encrypted with the Android Keystore.</string>
+    <string name="signing_vault_alias_required" translatable="false">Enter a key alias first.</string>
+    <string name="signing_vault_password_too_short" translatable="false">The key password must have at least 6 characters.</string>
+    <string name="signing_vault_locked" translatable="false">The password store (Android Keystore) is not available on this device, so stored key passwords cannot be unlocked.</string>
+    <string name="signing_vault_no_keys" translatable="false">There are no signing keys in the vault yet. Create or import one first.</string>
+    <string name="signing_vault_weak_passphrase" translatable="false">The backup passphrase is too short (at least 8 characters).</string>
+    <string name="signing_vault_wrong_passphrase" translatable="false">Wrong passphrase, or the backup file is damaged.</string>
+    <string name="signing_vault_wrong_store_password" translatable="false">Wrong keystore (store) password, or the file is damaged.</string>
+    <string name="signing_vault_wrong_key_password" translatable="false">Wrong password for one of the key aliases in this keystore.</string>
+    <string name="signing_vault_not_a_keystore" translatable="false">This file is not a JKS/PKCS12 keystore.</string>
+    <string name="signing_vault_no_private_key" translatable="false">The keystore contains no private key (certificates only).</string>
+    <string name="signing_vault_missing_file" translatable="false">The keystore file is missing from this device.</string>
+    <string name="signing_vault_key_cert_mismatch" translatable="false">The private key does not match its certificate, so the signature would be invalid.</string>
+    <string name="signing_vault_fingerprint_mismatch" translatable="false">The certificate fingerprint does not match the expected one. The backup may be damaged.</string>
+    <string name="signing_vault_invalid_spec" translatable="false">The key settings are not valid. Check the alias, password, key size and validity.</string>
+    <string name="signing_vault_store_write_failed" translatable="false">The keystore file could not be written or read back.</string>
+    <string name="signing_vault_delete_failed" translatable="false">The key file could not be deleted.</string>
+    <string name="signing_vault_reimport_mismatch" translatable="false">The selected keystore contains a different key. Import it as a new key instead.</string>
+    <string name="signing_vault_restore_failed" translatable="false">Restoring the keys failed. Nothing was changed.</string>
+    <string name="signing_vault_not_a_backup" translatable="false">This file is not a Mobile Harness signing-key backup.</string>
+    <string name="signing_vault_unsupported_backup" translatable="false">This backup was written by a newer app version and cannot be opened.</string>
+    <string name="signing_vault_backup_too_large" translatable="false">The backup file is too large to open.</string>
+    <string name="signing_vault_invalid_backup" translatable="false">The backup is damaged or incomplete.</string>
+    <string name="signing_vault_backup_verify_failed" translatable="false">The backup could not be read back and verified after writing. Nothing was kept.</string>
+    <string name="signing_vault_encryption_unsupported" translatable="false">This device does not support the cryptography backups require.</string>
+    <string name="signing_vault_backup_failed" translatable="false">The backup operation failed.</string>
+    <string name="signing_vault_password_required" translatable="false">Enter the keystore password.</string>
+    <string name="signing_vault_unlocked" translatable="false">Key unlocked. Its passwords are stored on this device again.</string>
+    <string name="signing_vault_repaired" translatable="false">Key file replaced with the verified copy.</string>
+    <string name="signing_vault_unlock" translatable="false">Unlock</string>
+    <string name="signing_vault_unlock_title" translatable="false">Unlock existing key</string>
+    <string name="signing_vault_unlock_desc" translatable="false">If this device can no longer decrypt the stored passwords, enter the keystore passwords again. This only works while the keystore file is still on the device and you know its passwords — a lost keystore cannot be recovered this way. A wrong password changes nothing.</string>
+    <string name="signing_vault_repair_from_file" translatable="false">Replace from keystore file…</string>
+    <string name="signing_vault_key_passwords_label" translatable="false">Key passwords (alias=password, optional)</string>
+    <string name="signing_vault_delete_confirm_title" translatable="false">Delete signing key?</string>
+    <string name="signing_vault_delete_confirm_message" translatable="false">“%1$s” will be removed from this device. This cannot be undone unless you have an export or a backup of the key.</string>
+    <string name="signing_vault_delete_confirm_bound" translatable="false">This key is bound to %1$d project(s). Those projects will lose their signing key binding.</string>
+    <string name="signing_vault_delete_confirm_action" translatable="false">Delete key</string>
+    <string name="signing_cloud_backed_up_prune_warning" translatable="false">Backup saved (%1$d key(s)), but older backups could not be removed.</string>
+    <string name="project_signing_key_missing" translatable="false">That signing key is no longer in the vault.</string>
     <string name="project_cloud_connected" translatable="false">Storage connected</string>
     <string name="project_cloud_connect_failed" translatable="false">Could not connect storage</string>
     <string name="project_backup_no_key" translatable="false">Bind a signing key to this project first</string>
+    <string name="project_backup_no_backups" translatable="false">No project backups found in the configured storage yet.</string>
+    <string name="project_backup_not_a_project_backup" translatable="false">This file is not a Mobile Harness project backup.</string>
     <string name="project_backup_done" translatable="false">Project backed up</string>
+    <string name="project_backup_omitted" translatable="false">Project backed up, but %1$d item(s) were left out — private signing keys and symlinks are never uploaded: %2$s</string>
+    <string name="project_backup_omitted_more" translatable="false">…and %1$d more</string>
     <string name="project_backup_failed" translatable="false">Project backup failed</string>
     <string name="project_restore_done" translatable="false">Project restored</string>
     <string name="project_restore_failed" translatable="false">Project restore failed</string>
@@ -605,6 +653,10 @@
     <string name="project_restore_project" translatable="false">Restore project</string>
     <string name="project_restore_keys" translatable="false">Restore keys only</string>
     <string name="project_cloud_settings" translatable="false">Cloud backup settings</string>
+    <string name="project_signing_keys_title" translatable="false">Signing keys</string>
+    <string name="project_signing_keys_empty" translatable="false">No signing keys in the vault yet. Create or import one under Settings → Signing Key Vault.</string>
+    <string name="project_signing_key_bind" translatable="false">Bind</string>
+    <string name="project_signing_key_unbind" translatable="false">Unbind</string>
     <string name="project_create_signing" translatable="false">Signing key</string>
     <string name="project_create_signing_none" translatable="false">None (test project)</string>
     <string name="project_create_signing_new" translatable="false">Create new key</string>
@@ -998,7 +1050,7 @@
     <string name="invite_code_missing">Generating…</string>
     <string name="invite_copied">Code copied</string>
     <string name="invite_copy_code">Copy code</string>
-    <string name="invite_status_active">Active — ready for future crypto rewards</string>
+    <string name="invite_status_active">Invite code for this device only — rewards are not active</string>
     <string name="invite_share_count_label">Invites shared: %1$d</string>
     <string name="invite_redeem_title">Enter invite code</string>
     <string name="invite_redeem_hint">e.g. MHC-7K9Q2P</string>
@@ -1082,5 +1134,10 @@
     <string name="grom_none" translatable="false">None</string>
     <string name="grom_llm_proxy_available" translatable="false">Free LLM API via GROM: available</string>
     <string name="grom_llm_proxy_unavailable" translatable="false">Free LLM API via GROM: not available (no llm.proxy service on this Grom)</string>
-    <string name="vps_plan_destructive_approve_step">Approve destructive step {step}</string>
+    <string name="vps_plan_destructive_approve_step">Approve destructive step %1$d</string>
+    <!-- Server sync is configuration-only today: nothing is uploaded automatically. -->
+    <string name="server_sync_config_only" translatable="false">Configuration only: these destinations are saved on this device. No backup is uploaded automatically — create a backup and copy the file to the destination yourself.</string>
+    <!-- Shown when only keyless research connectors could be attempted. -->
+    <string name="research_keyless_only" translatable="false">Note: no research API keys are configured on this device, so only the keyless sources (DuckDuckGo, Marginalia) were queried. This is a reduced pass, not a full multi-provider deep research run.</string>
+    <string name="signing_cloud_working" translatable="false">Working…</string>
 </resources>

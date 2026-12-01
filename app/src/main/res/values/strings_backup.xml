@@ -57,12 +57,12 @@
     <!-- Account (local, password-based identity; master password encrypts the backup) -->
     <string name="account_title">Account</string>
     <string name="account_subtitle">Sign in and never lose your work</string>
-    <string name="account_description">Create a password-protected account so you can restore everything on a new phone. The password encrypts your backup — projects, API keys and signing keys — and is never stored or sent anywhere.</string>
+    <string name="account_description">Create a local account for this device. The account password is verified on this phone only — it is never stored in plain text and never sent anywhere. Backups are encrypted with the backup password you type when you create them.</string>
     <string name="account_create">Create account</string>
     <string name="account_signed_in_as">Signed in as %1$s</string>
     <string name="account_last_backup">Last backup: %1$s</string>
     <string name="account_last_backup_never">No backup yet</string>
-    <string name="account_backup_hint">Back up now and save the file to Google Drive or any cloud. On a new phone, create your account with the same password and restore it. Backups now include your signing keystore.</string>
+    <string name="account_backup_hint">Back up now and save the file to Google Drive or any cloud. On a new phone, enter the same backup password you used to create the file. Backups include your signing keystore.</string>
     <string name="account_sign_out">Sign out</string>
     <string name="account_username">Account name</string>
     <string name="account_password">Password</string>

@@ -173,12 +173,10 @@ fun VoiceSettingsScreen(
                     Text("%.1fx".format(settings.speed), Modifier.width(44.dp), fontSize = 12.sp)
                 }
             }
-            item {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                    Text("Auto-read replies aloud", Modifier.weight(1f))
-                    Switch(checked = settings.autoRead, onCheckedChange = { persist(settings.copy(autoRead = it)) })
-                }
-            }
+            // NOTE: the persisted `autoRead` flag is intentionally not exposed in the UI. There is
+            // no TTS/playback engine in the app yet, so the switch did nothing; showing it would
+            // promise behaviour that does not exist. The model field is kept for backup
+            // compatibility and will be re-surfaced when reply read-out is actually implemented.
 
             if (settings.sttKind != VoiceProviderKind.DEVICE || settings.ttsKind != VoiceProviderKind.EDGE) {
                 item { Spacer(Modifier.height(20.dp)); SectionHeader("API key") }

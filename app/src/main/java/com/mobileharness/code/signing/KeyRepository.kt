@@ -66,6 +66,19 @@ class KeyRepository(
 
     fun keystoreFile(record: KeyRecord): File = File(storesDir, record.fileName)
 
+    /**
+     * Nothing may be stored while the device cipher is unavailable: the password could not be
+     * encrypted, so the keystore file would be unusable forever. Failing here means no half-created
+     * entry and no plaintext password anywhere.
+     */
+    private fun requireAvailableCipher() {
+        if (!cipher.isAvailable) {
+            throw VaultLockedException(
+                "Skladište lozinki (Android Keystore) nije dostupno na ovom uređaju."
+            )
+        }
+    }
+
     // ------------------------------------------------------------------ create
 
     /** Generates a new key and registers it. Never overwrites an existing keystore. */
@@ -73,14 +86,23 @@ class KeyRepository(
         spec: KeystoreTools.KeyGenSpec,
         displayName: String = "",
     ): KeyRecord {
+        requireAvailableCipher()
         val id = newId()
         val fileName = "$id.${extensionFor(spec.storeType)}"
         val file = File(storesDir, fileName)
-        if (file.exists()) throw KeystoreException("Keystore sa ovim ID-om već postoji.")
+        if (file.exists()) {
+            throw KeystoreException(
+                "Keystore sa ovim ID-om već postoji.",
+                code = KeystoreExceptionCodes.STORE_WRITE_FAILED,
+            )
+        }
         try {
             val keyStore = KeystoreTools.generate(file, spec)
             val cert = keyStore.getCertificate(spec.alias) as? java.security.cert.X509Certificate
-                ?: throw KeystoreException("Generisani ključ nema sertifikat.")
+                ?: throw KeystoreException(
+                    "Generisani ključ nema sertifikat.",
+                    code = KeystoreExceptionCodes.NO_PRIVATE_KEY,
+                )
             val record = KeyRecord(
                 id = id,
                 displayName = displayName.ifBlank { "Ključ ${spec.alias}" },
@@ -110,19 +132,28 @@ class KeyRepository(
      * The original file is only ever read; the repository keeps its own copy.
      */
     fun importKeystore(request: KeyImportRequest): KeyRecord {
-        if (!request.sourceFile.exists()) throw KeystoreException("Izabrani keystore fajl ne postoji.")
+        requireAvailableCipher()
+        if (!request.sourceFile.exists()) {
+            throw KeystoreException(
+                "Izabrani keystore fajl ne postoji.",
+                code = KeystoreExceptionCodes.MISSING_FILE,
+            )
+        }
         val type = KeystoreTools.detectType(request.sourceFile)
         val keyStore = KeystoreTools.load(request.sourceFile, type, request.storePassword)
         val keyAliases = KeystoreTools.aliases(keyStore).filter { it.hasPrivateKey }
         if (keyAliases.isEmpty()) {
-            throw KeystoreException("Keystore ne sadrži privatni ključ (samo sertifikati).")
+            throw KeystoreException(
+                "Keystore ne sadrži privatni ključ (samo sertifikati).",
+                code = KeystoreExceptionCodes.NO_PRIVATE_KEY,
+            )
         }
         // Prove every private key can be used before storing anything.
         val resolved = LinkedHashMap<String, CharArray>()
         for (info in keyAliases) {
             val password = request.keyPasswords[info.alias] ?: request.storePassword
-            KeystoreTools.privateKey(keyStore, info.alias, password)
-            resolved[info.alias] = password
+            resolved[info.alias] =
+                KeystoreTools.workingKeyPassword(keyStore, info.alias, password, request.storePassword)
         }
         val primary = keyAliases.first()
         val id = newId()
@@ -134,7 +165,10 @@ class KeyRepository(
             }
             KeystoreTools.load(target, type, request.storePassword)
             val cert = primary.certificate
-                ?: throw KeystoreException("Ključ \"${primary.alias}\" nema sertifikat.")
+                ?: throw KeystoreException(
+                    "Ključ \"${primary.alias}\" nema sertifikat.",
+                    code = KeystoreExceptionCodes.NO_PRIVATE_KEY,
+                )
             val record = KeyRecord(
                 id = id,
                 displayName = request.displayName.ifBlank { request.sourceFile.name },
@@ -168,7 +202,12 @@ class KeyRepository(
         val backup = File(file.parentFile, file.name + ".deleting")
         if (file.exists()) {
             file.copyTo(backup, overwrite = true)
-            if (!file.delete()) throw KeystoreException("Fajl ključa nije moguće obrisati.")
+            if (!file.delete()) {
+                throw KeystoreException(
+                    "Fajl ključa nije moguće obrisati.",
+                    code = KeystoreExceptionCodes.DELETE_FAILED,
+                )
+            }
         }
         return try {
             save(loadIndex().filterNot { it.id == id })
@@ -181,7 +220,10 @@ class KeyRepository(
     }
 
     fun rename(id: String, newName: String): KeyRecord {
-        val record = get(id) ?: throw KeystoreException("Ključ nije pronađen.")
+        val record = get(id) ?: throw KeystoreException(
+            "Ključ nije pronađen.",
+            code = KeystoreExceptionCodes.KEY_NOT_FOUND,
+        )
         val updated = record.copy(displayName = newName.trim().ifBlank { record.displayName })
         save(listOf(updated) + loadIndex().filterNot { it.id == id })
         return updated
@@ -215,13 +257,32 @@ class KeyRepository(
         storePassword: CharArray,
         keyPasswords: Map<String, CharArray>,
     ): KeyRecord {
-        val record = get(id) ?: throw KeystoreException("Ključ nije pronađen.")
+        val record = get(id) ?: throw KeystoreException(
+            "Ključ nije pronađen.",
+            code = KeystoreExceptionCodes.KEY_NOT_FOUND,
+        )
+        if (!cipher.isAvailable) {
+            throw VaultLockedException(
+                "Skladište lozinki (Android Keystore) nije dostupno na ovom uređaju."
+            )
+        }
         val file = keystoreFile(record)
+        if (!file.exists()) {
+            throw KeystoreException(
+                "Keystore fajl nedostaje sa uređaja.",
+                code = KeystoreExceptionCodes.MISSING_FILE,
+            )
+        }
         val keyStore = KeystoreTools.load(file, record.storeType, storePassword)
+        // Prove every alias opens before anything is written back, and store the password that
+        // actually works (an entry may use the store password even though another was typed).
         val verified = record.aliases.associateWith { alias ->
-            val password = keyPasswords[alias] ?: storePassword
-            KeystoreTools.privateKey(keyStore, alias, password)
-            password
+            KeystoreTools.workingKeyPassword(
+                keyStore,
+                alias,
+                keyPasswords[alias] ?: storePassword,
+                storePassword,
+            )
         }
         val updated = record.copy(
             encStorePassword = cipher.encrypt(String(storePassword)),
@@ -229,6 +290,94 @@ class KeyRepository(
         )
         save(listOf(updated) + loadIndex().filterNot { it.id == id })
         return updated
+    }
+
+    /**
+     * Replaces the keystore file of an existing record with a fresh copy of the *same* key.
+     *
+     * Used when the stored keystore file was lost or damaged but the user still has a copy of it
+     * elsewhere. The record keeps its id and its project bindings, so no duplicate entry and no
+     * orphan file can appear. The imported key must be the same one (certificate fingerprint
+     * compared) — a different key has to be imported as a new entry instead.
+     */
+    fun reimportKeystore(id: String, request: KeyImportRequest): KeyRecord {
+        requireAvailableCipher()
+        val record = get(id) ?: throw KeystoreException(
+            "Ključ nije pronađen.",
+            code = KeystoreExceptionCodes.KEY_NOT_FOUND,
+        )
+        if (!request.sourceFile.exists()) {
+            throw KeystoreException(
+                "Izabrani keystore fajl ne postoji.",
+                code = KeystoreExceptionCodes.MISSING_FILE,
+            )
+        }
+        val type = KeystoreTools.detectType(request.sourceFile)
+        val keyStore = KeystoreTools.load(request.sourceFile, type, request.storePassword)
+        val keyAliases = KeystoreTools.aliases(keyStore).filter { it.hasPrivateKey }
+        if (keyAliases.isEmpty()) {
+            throw KeystoreException(
+                "Keystore ne sadrži privatni ključ (samo sertifikati).",
+                code = KeystoreExceptionCodes.NO_PRIVATE_KEY,
+            )
+        }
+        val primary = keyAliases.firstOrNull { it.alias == record.primaryAlias } ?: keyAliases.first()
+        val fingerprint = primary.certificate?.let { CertUtils.sha256Fingerprint(it) }
+            ?: throw KeystoreException(
+                "Ključ \"${primary.alias}\" nema sertifikat.",
+                code = KeystoreExceptionCodes.NO_PRIVATE_KEY,
+            )
+        if (!fingerprint.equals(record.fingerprintSha256, ignoreCase = true)) {
+            throw KeystoreException(
+                "Izabrani keystore ne sadrži isti ključ kao \"${record.displayName}\" " +
+                    "(otisak sertifikata se ne poklapa). Uvezite ga kao novi ključ.",
+                code = KeystoreExceptionCodes.REIMPORT_MISMATCH,
+            )
+        }
+        val resolved = LinkedHashMap<String, CharArray>()
+        for (info in keyAliases) {
+            val candidate = request.keyPasswords[info.alias] ?: request.storePassword
+            resolved[info.alias] =
+                KeystoreTools.workingKeyPassword(keyStore, info.alias, candidate, request.storePassword)
+        }
+        val target = keystoreFile(record)
+        val staging = File(storesDir, target.name + ".repair")
+        val previous = File(storesDir, target.name + ".repair-old")
+        try {
+            request.sourceFile.inputStream().use { input ->
+                FileOutputStream(staging).use { output -> input.copyTo(output) }
+            }
+            KeystoreTools.load(staging, type, request.storePassword)
+            if (target.exists()) {
+                target.copyTo(previous, overwrite = true)
+                if (!target.delete()) {
+                    throw KeystoreException(
+                        "Fajl ključa nije moguće zameniti.",
+                        code = KeystoreExceptionCodes.STORE_WRITE_FAILED,
+                    )
+                }
+            }
+            if (!staging.renameTo(target)) {
+                staging.copyTo(target, overwrite = true)
+            }
+            val updated = record.copy(
+                storeType = type,
+                aliases = keyAliases.map { it.alias },
+                primaryAlias = primary.alias,
+                fingerprintSha256 = fingerprint,
+                encStorePassword = cipher.encrypt(String(request.storePassword)),
+                encKeyPasswords = resolved.mapValues { cipher.encrypt(String(it.value)) },
+            )
+            save(listOf(updated) + loadIndex().filterNot { it.id == id })
+            previous.delete()
+            return updated
+        } catch (t: Throwable) {
+            if (previous.exists()) previous.copyTo(target, overwrite = true)
+            throw t
+        } finally {
+            staging.delete()
+            previous.delete()
+        }
     }
 
     fun resolveIdentity(record: KeyRecord, alias: String = record.primaryAlias): SigningIdentity {
@@ -246,14 +395,24 @@ class KeyRepository(
     /** Streams the raw keystore file out; the caller decides where it goes. */
     fun exportKeystore(record: KeyRecord, output: java.io.OutputStream) {
         val file = keystoreFile(record)
-        if (!file.exists()) throw KeystoreException("Keystore fajl nedostaje sa uređaja.")
+        if (!file.exists()) {
+            throw KeystoreException(
+                "Keystore fajl nedostaje sa uređaja.",
+                code = KeystoreExceptionCodes.MISSING_FILE,
+            )
+        }
         FileInputStream(file).use { it.copyTo(output) }
         output.flush()
     }
 
     fun keystoreBytes(record: KeyRecord): ByteArray {
         val file = keystoreFile(record)
-        if (!file.exists()) throw KeystoreException("Keystore fajl nedostaje sa uređaja.")
+        if (!file.exists()) {
+            throw KeystoreException(
+                "Keystore fajl nedostaje sa uređaja.",
+                code = KeystoreExceptionCodes.MISSING_FILE,
+            )
+        }
         val out = ByteArrayOutputStream()
         FileInputStream(file).use { it.copyTo(out) }
         return out.toByteArray()
@@ -278,19 +437,39 @@ class KeyRepository(
         }
 
     /**
-     * Restores previously backed up keystores. Every keystore is validated against its
-     * recorded fingerprint before it is registered.
+     * Restores previously backed up keystores.
+     *
+     * Every keystore is validated against its recorded fingerprint — and every alias against its
+     * own password — before it is registered. Restoring is all-or-nothing: if any entry fails, the
+     * files already written by this call are removed again so a failed restore can never leave
+     * orphan keystores behind or a half-updated index.
      */
     fun restore(entries: List<BackupEntry>): List<KeyRecord> {
+        requireAvailableCipher()
+        if (entries.isEmpty()) return emptyList()
         val restored = mutableListOf<KeyRecord>()
-        for (entry in entries) {
-            val id = if (get(entry.id) != null) newId() else entry.id
-            val fileName = "$id.${extensionFor(entry.storeType)}"
-            val target = File(storesDir, fileName)
-            try {
+        val written = mutableListOf<File>()
+        try {
+            for (entry in entries) {
+                val id = if (get(entry.id) != null) newId() else entry.id
+                val fileName = "$id.${extensionFor(entry.storeType)}"
+                val target = File(storesDir, fileName)
+                if (target.exists()) {
+                    // Never overwrite an existing keystore: pick a fresh id instead.
+                    throw KeystoreException(
+                        "Keystore sa ovim ID-om već postoji.",
+                        code = KeystoreExceptionCodes.STORE_WRITE_FAILED,
+                    )
+                }
                 target.writeBytes(entry.keystoreBytes)
-                KeystoreTools.verifyKeystore(target, entry.storePassword, entry.fingerprintSha256)
-                val record = KeyRecord(
+                written += target
+                KeystoreTools.verifyKeystore(
+                    target,
+                    entry.storePassword,
+                    entry.fingerprintSha256,
+                    entry.keyPasswords,
+                )
+                restored += KeyRecord(
                     id = id,
                     displayName = entry.displayName,
                     fileName = fileName,
@@ -305,16 +484,18 @@ class KeyRepository(
                         cipher.encrypt(String(entry.keyPasswords[alias] ?: entry.storePassword))
                     },
                 )
-                restored += record
-            } catch (t: Throwable) {
-                target.delete()
-                throw if (t is KeystoreException) t else KeystoreException(
-                    "Vraćanje ključa \"${entry.displayName}\" nije uspelo: ${t.message}", t
-                )
             }
+            save(restored + loadIndex())
+            return restored
+        } catch (t: Throwable) {
+            // Roll back every file this call produced so nothing is left orphaned.
+            written.forEach { file -> runCatching { file.delete() } }
+            throw if (t is KeystoreException || t is VaultLockedException) t else KeystoreException(
+                "Vraćanje ključeva nije uspelo: ${t.message}",
+                t,
+                KeystoreExceptionCodes.RESTORE_FAILED,
+            )
         }
-        save(restored + loadIndex())
-        return restored
     }
 
     // --------------------------------------------------------------- internals

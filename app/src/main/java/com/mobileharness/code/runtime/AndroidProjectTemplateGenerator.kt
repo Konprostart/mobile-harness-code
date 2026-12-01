@@ -90,7 +90,7 @@ object AndroidProjectTemplateGenerator {
             local.properties
             **/build/
             *.iml
-        """)
+        """.trimIndent() + "\n" + ReleaseWorkspaceGuard.GITIGNORE_ENTRIES + "\n")
         write(root, ".pocketdev/android-project.json", """{"schemaVersion":1,"template":"${template.name}","packageName":"$namespace"}""")
         write(root, "app/src/main/res/values/strings.xml", """
             <resources><string name="app_name">${xmlEscape(appName)}</string></resources>

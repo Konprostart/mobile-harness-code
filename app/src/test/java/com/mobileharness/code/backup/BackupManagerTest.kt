@@ -215,4 +215,82 @@ class BackupManagerTest {
         } catch (_: InvalidBackupException) {
         }
     }
+
+    // --- H4: a backup that leaves the device must not carry the signing keystore ---
+
+    @Test
+    fun `remote backup leaves the signing keystore behind but keeps projects and settings`() {
+        val (source, stores) = sourceApp()
+
+        val bytes = ByteArrayOutputStream().also { output ->
+            BackupManager(source, stores, "1.0.9", 10).createBackup(
+                output,
+                "hunter22".toCharArray(),
+                includeSigningMaterial = false,
+            )
+        }.toByteArray()
+
+        val names = mutableListOf<String>()
+        BackupCrypto.openReader(ByteArrayInputStream(bytes), "hunter22".toCharArray()).use { plain ->
+            ZipInputStream(plain).use { zip ->
+                while (true) names += (zip.nextEntry ?: break).name
+            }
+        }
+        assertTrue("the keystore must not be in the archive: $names", names.none { it.contains("upload-keystore") })
+        assertTrue("no signing entry may remain: $names", names.none { it.startsWith("signing/") })
+        assertTrue("projects must still be backed up", "files/workspaces/p1/src/main.kt" in names)
+        assertTrue("secrets must still be backed up", "secrets.json" in names)
+
+        val target = temp.newFolder("remote-target")
+        val targetStores = FakeStores()
+        BackupManager(target, targetStores, "1.0.9", 10).restore(
+            ByteArrayInputStream(bytes),
+            "hunter22".toCharArray(),
+            includeSettings = true,
+        )
+
+        assertFalse(
+            "the legacy keystore must never be restored from a remote backup",
+            File(target, "release/upload-keystore.jks").exists(),
+        )
+        assertTrue(File(target, "workspaces/p1/src/main.kt").isFile)
+        assertEquals("sk-1", targetStores.secrets.getJSONArray("ANTHROPIC").getJSONObject(0).getString("secret"))
+    }
+
+    @Test
+    fun `local encrypted backup still carries the signing keystore by default`() {
+        // Guards the restore path for users who only ever imported a keystore through the legacy
+        // Release & Signing screen: the default behaviour must not change.
+        val (source, stores) = sourceApp()
+
+        val bytes = backup(source, stores, "hunter22")
+
+        val names = mutableListOf<String>()
+        BackupCrypto.openReader(ByteArrayInputStream(bytes), "hunter22".toCharArray()).use { plain ->
+            ZipInputStream(plain).use { zip ->
+                while (true) names += (zip.nextEntry ?: break).name
+            }
+        }
+        assertTrue("signing material must stay in local backups: $names", names.any { it.contains("upload-keystore") })
+    }
+
+    /**
+     * Source guard: the Telegram `/backup` command uploads the archive to a chat, so it must opt out
+     * of signing material. A silent revert here would resume sending a private keystore to Telegram.
+     */
+    @Test
+    fun `the telegram backup command never uploads signing material`() {
+        val roots = listOf(File("src/main/java/com/mobileharness/code"), File("app/src/main/java/com/mobileharness/code"))
+        val root = roots.firstOrNull { it.isDirectory }
+        org.junit.Assume.assumeTrue("app sources are not reachable", root != null)
+        val router = File(root!!, "telegram/TelegramCommandRouter.kt")
+
+        org.junit.Assume.assumeTrue("TelegramCommandRouter is not reachable", router.isFile)
+        val source = router.readText()
+
+        assertTrue(
+            "the Telegram backup must pass includeSigningMaterial = false",
+            source.contains("includeSigningMaterial = false"),
+        )
+    }
 }

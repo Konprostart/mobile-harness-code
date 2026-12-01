@@ -77,63 +77,71 @@ class ReleasePipelineRunner(private val context: Context) {
         outputDir.mkdirs()
         val runner = GuestReleaseCommandRunner(installer, installed.proot, installed.rootfs, workspace)
 
-        // The user's keystore is chosen on the host (SAF) and must be copied into the
-        // guest workspace so the guest `apksigner` can read it; translate its path too.
-        val effectiveSigning = stageKeystore(workspace, signing)
+        // A private key must never be left inside the Git workspace. Anything an older version
+        // staged there is removed, and the key for this run is staged in the private rootfs
+        // outside the repository, with owner-only permissions and a guaranteed cleanup below.
+        ReleaseWorkspaceGuard.purgeLegacyStagedKeystores(workspace)
+        ReleaseKeystoreStaging.purgeStale(installed.rootfs)
+        val staged: StagedKeystore? = when (val placement = ReleaseKeystorePlacement.resolve(signing.keystorePath)) {
+            // The guest cannot read an Android host path, so the key is copied into the private
+            // rootfs (outside the Git workspace) and the signing config is pointed at the guest path.
+            is KeystorePlacement.Stage -> ReleaseKeystoreStaging.stage(installed.rootfs, placement.hostFile)
+            // Already a guest path (pre-staged by the caller / inside a bind mount): use as-is.
+            KeystorePlacement.AlreadyGuest -> null
+            // Unknown location: leave the config untouched so `apksigner` fails closed and loudly
+            // instead of us guessing a path.
+            KeystorePlacement.Unresolved -> null
+        }
+        val effectiveSigning = if (staged == null) {
+            signing
+        } else {
+            signing.copy(keystorePath = staged.guestPath)
+        }
 
-        val build = runner.run(
-            binary = "/usr/bin/bash",
-            args = listOf("-lc", androidGradleCommand(workspace, "assembleRelease", jvmArgs)),
-            env = emptyMap(),
-        )
-        if (!build.succeeded) {
-            return ReleasePipelineOutcome(
-                success = false,
-                stages = listOf(ReleaseStageResult(ReleasePipelineStage.BUILD, false, build.stdout.ifBlank { "release build failed" })),
+        try {
+            val build = runner.run(
+                binary = "/usr/bin/bash",
+                args = listOf("-lc", androidGradleCommand(workspace, "assembleRelease", jvmArgs)),
+                env = emptyMap(),
             )
-        }
-        val unsigned = findReleaseApk(workspace) ?: return ReleasePipelineOutcome(
-            success = false,
-            stages = listOf(
-                ReleaseStageResult(ReleasePipelineStage.BUILD, true, "release build succeeded"),
-                ReleaseStageResult(ReleasePipelineStage.FAILED, false, "No release APK produced"),
-            ),
-        )
-
-        val guestReleaseDir = "/workspace/.release-output"
-        val hostReleaseDir = File(workspace, ".release-output").apply { mkdirs() }
-        val outcome = ReleasePipelineEngine.run(
-            runner = runner,
-            unsignedApk = toGuestPath(workspace, unsigned),
-            outputDir = guestReleaseDir,
-            signing = effectiveSigning,
-            zipalignBinary = ReleaseGuestTools.ZIPALIGN,
-            apksignerBinary = ReleaseGuestTools.APKSIGNER,
-            // The engine's checksum runs on the host, so translate the guest path back.
-            checksum = { guestPath -> sha256Hex(guestToHostFile(workspace, guestPath)) },
-        )
-        if (outcome.success) {
-            runCatching {
-                File(hostReleaseDir, "signed.apk").copyTo(File(outputDir, "signed.apk"), overwrite = true)
+            if (!build.succeeded) {
+                return ReleasePipelineOutcome(
+                    success = false,
+                    stages = listOf(ReleaseStageResult(ReleasePipelineStage.BUILD, false, build.stdout.ifBlank { "release build failed" })),
+                )
             }
-        }
-        return outcome.copy(stages = listOf(ReleaseStageResult(ReleasePipelineStage.BUILD, true, "release build succeeded")) + outcome.stages)
-    }
+            val unsigned = findReleaseApk(workspace) ?: return ReleasePipelineOutcome(
+                success = false,
+                stages = listOf(
+                    ReleaseStageResult(ReleasePipelineStage.BUILD, true, "release build succeeded"),
+                    ReleaseStageResult(ReleasePipelineStage.FAILED, false, "No release APK produced"),
+                ),
+            )
 
-    /**
-     * Copies a host-chosen keystore into the guest workspace and rewrites its path to the
-     * guest view. A path that already starts with `/workspace/` is left untouched so the
-     * engine can also be driven with pre-staged guest files.
-     */
-    private fun stageKeystore(workspace: File, signing: ReleaseSigningConfig): ReleaseSigningConfig {
-        if (signing.keystorePath.startsWith("/workspace/")) return signing
-        val hostFile = File(signing.keystorePath)
-        if (!hostFile.isFile) return signing
-        val staged = File(File(workspace, ".release").apply { mkdirs() }, "upload-keystore.jks")
-        return runCatching {
-            hostFile.copyTo(staged, overwrite = true)
-            signing.copy(keystorePath = "/workspace/.release/upload-keystore.jks")
-        }.getOrElse { signing }
+            val guestReleaseDir = "/workspace/.release-output"
+            val hostReleaseDir = File(workspace, ".release-output").apply { mkdirs() }
+            val outcome = ReleasePipelineEngine.run(
+                runner = runner,
+                unsignedApk = toGuestPath(workspace, unsigned),
+                outputDir = guestReleaseDir,
+                signing = effectiveSigning,
+                zipalignBinary = ReleaseGuestTools.ZIPALIGN,
+                apksignerBinary = ReleaseGuestTools.APKSIGNER,
+                // The engine's checksum runs on the host, so translate the guest path back.
+                checksum = { guestPath -> sha256Hex(guestToHostFile(workspace, guestPath)) },
+            )
+            if (outcome.success) {
+                runCatching {
+                    File(hostReleaseDir, "signed.apk").copyTo(File(outputDir, "signed.apk"), overwrite = true)
+                }
+            }
+            return outcome.copy(
+                stages = listOf(ReleaseStageResult(ReleasePipelineStage.BUILD, true, "release build succeeded")) + outcome.stages,
+            )
+        } finally {
+            // Runs on success, failure, exceptions and coroutine cancellation alike.
+            staged?.cleanup()
+        }
     }
 
     private fun toGuestPath(workspace: File, hostFile: File): String =

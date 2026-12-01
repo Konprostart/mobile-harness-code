@@ -186,4 +186,133 @@ class ProjectBackupManagerTest {
             // expected
         }
     }
+
+    // ---------------------------------------------------------------- B4
+
+    @Test
+    fun B4_privateKeystoreIsNeverIncludedInAProjectBackup() {
+        val storage = LocalDirectoryStorageProvider(Fixtures.tempDir("pbm-b4-storage")).apply { connect() }
+        val source = Fixtures.tempDir("pbm-b4-src")
+        sourceTree(source)
+        // A keystore that an older app version left inside the workspace, plus the new staging dir.
+        val legacy = File(source, ".release").apply { mkdirs() }
+        File(legacy, "upload-keystore.jks").writeBytes(ByteArray(256) { 0x11 })
+        val leaked = File(source, "app/release").apply { mkdirs() }
+        File(leaked, "release.p12").writeBytes(ByteArray(256) { 0x22 })
+
+        val repo = KeyRepository(Fixtures.tempDir("pbm-b4-vault"), Fixtures.FakeCipher("k1"))
+        val key = addKey(repo)
+
+        val manager = ProjectBackupManager { 1_000L }
+        val outcome = manager.backup(
+            storage, project(), source, entries(repo, key), passphrase, 5, Fixtures.tempDir("pbm-b4-tmp"),
+        )
+        // The keystores are excluded from the source count as well.
+        assertTrue(outcome.sourceFileCount >= 4)
+
+        val target = Fixtures.tempDir("pbm-b4-restored")
+        manager.restore(storage, "demo-app", passphrase, target, Fixtures.tempDir("pbm-b4-tmp2"))
+
+        assertTrue("normal sources must survive", File(target, "src/Main.kt").isFile)
+        assertTrue(
+            "a private keystore must never be written back from a project backup",
+            !File(target, ".release/upload-keystore.jks").exists(),
+        )
+        assertTrue(
+            "keystore extensions must be excluded from the source tree",
+            !File(target, "app/release/release.p12").exists(),
+        )
+    }
+
+    // --- H5: the user must be told what the backup left out -----------------
+
+    @Test
+    fun cleanTreeBackupReportsNoOmissions() {
+        val storage = LocalDirectoryStorageProvider(Fixtures.tempDir("pbm-h5-clean-storage")).apply { connect() }
+        val source = Fixtures.tempDir("pbm-h5-clean-src")
+        sourceTree(source)
+
+        val repo = KeyRepository(Fixtures.tempDir("pbm-h5-clean-vault"), Fixtures.FakeCipher("k1"))
+        val key = addKey(repo)
+
+        val outcome = ProjectBackupManager { 1_000L }.backup(
+            storage, project(), source, entries(repo, key), passphrase, 5, Fixtures.tempDir("pbm-h5-clean-tmp"),
+        )
+
+        assertEquals("A clean project must not report omissions", 0, outcome.omittedCount)
+        assertTrue(outcome.omittedSamples.isEmpty())
+    }
+
+    @Test
+    fun privateKeystoresAreReportedAndStillExcluded() {
+        val storage = LocalDirectoryStorageProvider(Fixtures.tempDir("pbm-h5-key-storage")).apply { connect() }
+        val source = Fixtures.tempDir("pbm-h5-key-src")
+        sourceTree(source)
+        val legacy = File(source, ".release").apply { mkdirs() }
+        File(legacy, "upload-keystore.jks").writeBytes(ByteArray(64))
+        val leaked = File(source, "app/release").apply { mkdirs() }
+        File(leaked, "release.p12").writeBytes(ByteArray(64))
+        File(source, "store.pfx").writeBytes(ByteArray(64))
+        File(source, "notes.txt").writeText("keep me")
+
+        val repo = KeyRepository(Fixtures.tempDir("pbm-h5-key-vault"), Fixtures.FakeCipher("k1"))
+        val key = addKey(repo)
+
+        val outcome = ProjectBackupManager { 1_000L }.backup(
+            storage, project(), source, entries(repo, key), passphrase, 5, Fixtures.tempDir("pbm-h5-key-tmp"),
+        )
+
+        assertTrue(
+            "Every excluded keystore must be reported, not silently dropped",
+            outcome.omittedCount >= 3,
+        )
+        val joined = outcome.omittedSamples.joinToString("\n")
+        assertTrue("the .release directory must be reported: $joined", joined.contains(".release"))
+        assertTrue("release.p12 must be reported: $joined", joined.contains("release.p12"))
+        assertTrue("store.pfx must be reported: $joined", joined.contains("store.pfx"))
+        assertTrue(
+            "every reported entry must carry a reason: $joined",
+            outcome.omittedSamples.all { it.contains(ProjectBackupManager.PRIVATE_KEY_REASON) },
+        )
+        assertTrue(
+            "ordinary files must not be reported: $joined",
+            outcome.omittedSamples.none { it.contains("notes.txt") },
+        )
+    }
+
+    @Test
+    fun symbolicLinksAreReportedAndStillExcluded() {
+        val storage = LocalDirectoryStorageProvider(Fixtures.tempDir("pbm-h5-link-storage")).apply { connect() }
+        val source = Fixtures.tempDir("pbm-h5-link-src")
+        sourceTree(source)
+        val outside = File(Fixtures.tempDir("pbm-h5-link-outside"), "secret.txt").apply { writeText("nope") }
+        java.nio.file.Files.createSymbolicLink(File(source, "linked.txt").toPath(), outside.toPath())
+
+        val repo = KeyRepository(Fixtures.tempDir("pbm-h5-link-vault"), Fixtures.FakeCipher("k1"))
+        val key = addKey(repo)
+
+        val outcome = ProjectBackupManager { 1_000L }.backup(
+            storage, project(), source, entries(repo, key), passphrase, 5, Fixtures.tempDir("pbm-h5-link-tmp"),
+        )
+
+        assertEquals("The dangling link must be reported exactly once", 1, outcome.omittedCount)
+        assertTrue(outcome.omittedSamples.single().contains("linked.txt"))
+        assertTrue(outcome.omittedSamples.single().contains(ProjectBackupManager.SYMLINK_REASON))
+
+        val target = Fixtures.tempDir("pbm-h5-link-restored")
+        ProjectBackupManager { 1_000L }.restore(storage, "demo-app", passphrase, target, Fixtures.tempDir("pbm-h5-link-tmp2"))
+        assertTrue("normal sources must survive", File(target, "src/Main.kt").isFile)
+        assertTrue("a symlink must never be recreated from a backup", !File(target, "linked.txt").exists())
+    }
+
+    @Test
+    fun omissionSamplesAreBoundedButTheCountStaysExact() {
+        val omissions = BackupOmissions(sampleLimit = 3)
+
+        repeat(10) { omissions.record("file-$it.jks", ProjectBackupManager.PRIVATE_KEY_REASON) }
+
+        assertEquals("the count must stay exact", 10, omissions.total)
+        assertEquals("only a bounded sample is retained", 3, omissions.samples().size)
+        assertTrue(omissions.samples().all { it.endsWith("(${ProjectBackupManager.PRIVATE_KEY_REASON})") })
+    }
 }

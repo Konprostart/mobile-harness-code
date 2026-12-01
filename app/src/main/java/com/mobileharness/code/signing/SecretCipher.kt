@@ -18,3 +18,19 @@ interface SecretCipher {
 
 /** A keystore password stored on disk can no longer be decrypted on this device. */
 class VaultLockedException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
+/**
+ * Stand-in used when the device backed cipher cannot even be created (for example a broken or
+ * locked Android Keystore). Every operation fails closed with a [VaultLockedException] instead of
+ * crashing the app, so the rest of the app keeps working and the vault shows an honest error.
+ */
+class UnavailableSecretCipher(private val cause: Throwable? = null) : SecretCipher {
+    override val isAvailable: Boolean get() = false
+
+    override fun encrypt(plaintext: String): String = throw VaultLockedException(
+        "Skladište lozinki (Android Keystore) nije dostupno na ovom uređaju.",
+        cause,
+    )
+
+    override fun decrypt(token: String): String? = null
+}

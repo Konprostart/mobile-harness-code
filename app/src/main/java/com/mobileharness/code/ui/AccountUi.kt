@@ -51,11 +51,13 @@ private const val ACCOUNT_MIN_PASSWORD = 8
 private const val ACCOUNT_MIN_USERNAME = 2
 
 /**
- * The local, password-based account: a named identity whose master password encrypts the
- * portable `.mhbackup` (which now also carries the signing keystore). There is no server —
- * "signing in on a new phone" means creating the account with the same password and restoring
- * the backup file. This screen makes that flow obvious and reminds the user when they last
- * backed up.
+ * The local, password-based account: a named identity for this device. There is no server.
+ *
+ * Honest scope of the account password: it is only *verified* here (salted PBKDF2 verifier) and is
+ * never used as a key. The portable `.mhbackup` (which also carries the signing keystore) is
+ * encrypted with the separate backup password typed in [BackupRestoreSection] when the file is
+ * created, and restoring on a new phone asks for that same backup password. The UI must not claim
+ * otherwise.
  */
 @Composable
 fun AccountSection(
