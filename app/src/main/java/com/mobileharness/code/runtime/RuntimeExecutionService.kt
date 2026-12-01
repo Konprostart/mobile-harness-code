@@ -5,6 +5,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -25,6 +27,7 @@ internal object RuntimeTaskController {
 
 class RuntimeExecutionService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
     // Resolved lazily: string resources are not reachable before the Service is attached.
     private var projectNameOverride: String? = null
     private var notificationTitleOverride: String? = null
@@ -41,6 +44,17 @@ class RuntimeExecutionService : Service() {
      * so the bound can be unit-tested instead of only being exercised by a multi-hour session.
      */
     private val wakeBudget = WakeLockBudget()
+
+    /**
+     * Keeps the Wi-Fi radio awake while a task runs, so a phone that powers Wi-Fi down with the
+     * screen off does not cut a long agent stream or a dependency download in half. Scoped to the
+     * task rather than to the wake-lock refresh, and released on every terminal path below; the
+     * lifecycle itself lives in [WifiLockGuard] so it can be tested without a device.
+     */
+    private val wifiGuard = WifiLockGuard(
+        acquireLock = { acquirePlatformWifiLock() },
+        releaseLock = { releasePlatformWifiLock() },
+    )
 
     /** `SystemClock.elapsedRealtime()` when the current hold began, or 0 when none is held. */
     private var wakeLockHeldSince: Long = 0L
@@ -110,6 +124,7 @@ class RuntimeExecutionService : Service() {
             ACTION_CANCELLED -> {
                 taskRunning = false
                 releaseWakeLock()
+                wifiGuard.release()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
@@ -129,6 +144,8 @@ class RuntimeExecutionService : Service() {
                     runningNotification(detail, includeStop = canStop),
                 )
                 acquireWakeLock()
+                // Held for as long as the task runs; a refusal (no Wi-Fi radio) is not fatal.
+                wifiGuard.acquire()
             }
         }
         return START_NOT_STICKY
@@ -160,6 +177,7 @@ class RuntimeExecutionService : Service() {
     private fun finishTask(title: String, detail: String, failed: Boolean) {
         taskRunning = false
         releaseWakeLock()
+        wifiGuard.release()
         stopForeground(STOP_FOREGROUND_REMOVE)
         val notification = NotificationCompat.Builder(this, RESULT_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
@@ -217,11 +235,41 @@ class RuntimeExecutionService : Service() {
     }
 
     /**
+     * Requests the platform Wi-Fi lock. Returns false instead of throwing when the phone has no Wi-Fi
+     * radio (null [WifiManager]) or the platform refuses the lock, so a task on an Ethernet-only or
+     * restricted device still runs — it simply runs without the radio protection.
+     */
+    private fun acquirePlatformWifiLock(): Boolean {
+        if (wifiLock?.isHeld == true) return true
+        return runCatching {
+            val wifi = getSystemService(WifiManager::class.java) ?: return@runCatching false
+            val lock = wifi.createWifiLock(
+                WifiLockPolicy.modeForSdk(Build.VERSION.SDK_INT),
+                WifiLockPolicy.TAG,
+            ) ?: return@runCatching false
+            lock.setReferenceCounted(false)
+            lock.acquire()
+            wifiLock = lock
+            true
+        }.getOrDefault(false)
+    }
+
+    /** Releases the platform Wi-Fi lock. The field is cleared first so a throwing release cannot leak. */
+    private fun releasePlatformWifiLock() {
+        val held = wifiLock ?: return
+        wifiLock = null
+        if (held.isHeld) held.release()
+    }
+
+    /**
      * Gives up the CPU wakefulness once the per-task budget is spent. The task keeps running and is
      * told nothing; the user gets a notification instead of a silently degraded task.
      */
     private fun exhaustWakeLockBudget() {
         releaseWakeLock()
+        // The CPU is allowed to doze from here on, so holding the radio awake would only drain the
+        // battery: there is no useful work left to keep the network ready for.
+        wifiGuard.release()
         wakeBudget.spendAll()
         if (wakeLockExhausted) return
         wakeLockExhausted = true
@@ -238,6 +286,7 @@ class RuntimeExecutionService : Service() {
 
     override fun onDestroy() {
         releaseWakeLock()
+        wifiGuard.release()
         super.onDestroy()
     }
 
