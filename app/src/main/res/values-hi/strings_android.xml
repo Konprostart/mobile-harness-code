@@ -37,6 +37,7 @@
     <string name="an_project_cleaned">प्रोजेक्ट सफलतापूर्वक क्लीन हुआ</string>
     <string name="an_debug_apk_built">डीबग APK सफलतापूर्वक बिल्ड हुआ</string>
     <string name="an_build_cancelled">Android बिल्ड रद्द किया गया</string>
+    <string name="an_build_device_blocked">फ़ोन बहुत गर्म है या उसमें अभी बिल्ड शुरू करने के लिए पर्याप्त मेमोरी नहीं है।</string>
     <string name="an_could_not_build_apk">APK बिल्ड नहीं हो सका</string>
     <string name="an_resolving_dependencies">डिपेंडेंसी रिज़ॉल्व हो रही हैं…</string>
     <string name="an_compiling_source">सोर्स कोड कंपाइल हो रहा है…</string>

@@ -65,6 +65,7 @@
     <string name="rt_exec_stopping">正在安全停止…</string>
     <string name="rt_exec_working_in">正在 %1$s 中工作</string>
     <string name="rt_exec_task_completed">任务已完成</string>
+    <string name="rt_exec_wake_budget_exhausted">已达到长时间运行上限。任务会继续，但 Android 可能为了保护手机而降低其速度。</string>
     <string name="rt_exec_finished_in">Mobile Harness Code 已在 %1$s 中完成工作。</string>
     <string name="rt_exec_task_attention">任务需要处理</string>
     <string name="rt_exec_could_not_finish">Mobile Harness Code 无法完成该任务。</string>

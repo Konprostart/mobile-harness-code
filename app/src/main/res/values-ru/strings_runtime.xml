@@ -65,6 +65,7 @@
     <string name="rt_exec_stopping">Безопасная остановка…</string>
     <string name="rt_exec_working_in">Работа в: %1$s</string>
     <string name="rt_exec_task_completed">Задача выполнена</string>
+    <string name="rt_exec_wake_budget_exhausted">Достигнут предел длительной работы. Задача продолжается, но Android может замедлить её, чтобы защитить телефон.</string>
     <string name="rt_exec_finished_in">Mobile Harness Code завершил работу в: %1$s.</string>
     <string name="rt_exec_task_attention">Задача требует внимания</string>
     <string name="rt_exec_could_not_finish">Mobile Harness Code не удалось завершить задачу.</string>

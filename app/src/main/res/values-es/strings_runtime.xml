@@ -65,6 +65,7 @@
     <string name="rt_exec_stopping">Deteniendo de forma segura…</string>
     <string name="rt_exec_working_in">Trabajando en %1$s</string>
     <string name="rt_exec_task_completed">Tarea completada</string>
+    <string name="rt_exec_wake_budget_exhausted">Se alcanzó el límite de ejecución prolongada. La tarea continúa, pero Android puede ralentizarla para proteger el teléfono.</string>
     <string name="rt_exec_finished_in">Mobile Harness Code terminó de trabajar en %1$s.</string>
     <string name="rt_exec_task_attention">La tarea necesita atención</string>
     <string name="rt_exec_could_not_finish">Mobile Harness Code no pudo completar la tarea.</string>

@@ -37,6 +37,7 @@
     <string name="an_project_cleaned">Проект успешно очищен</string>
     <string name="an_debug_apk_built">Отладочный APK успешно собран</string>
     <string name="an_build_cancelled">Сборка Android отменена</string>
+    <string name="an_build_device_blocked">Телефон перегрет или в нём слишком мало памяти, чтобы начать сборку.</string>
     <string name="an_could_not_build_apk">Не удалось собрать APK</string>
     <string name="an_resolving_dependencies">Разрешение зависимостей…</string>
     <string name="an_compiling_source">Компиляция исходного кода…</string>

@@ -37,6 +37,7 @@
     <string name="an_project_cleaned">Proyecto limpiado correctamente</string>
     <string name="an_debug_apk_built">APK de depuración compilado correctamente</string>
     <string name="an_build_cancelled">Compilación de Android cancelada</string>
+    <string name="an_build_device_blocked">El teléfono está demasiado caliente o tiene muy poca memoria para iniciar una compilación ahora.</string>
     <string name="an_could_not_build_apk">No se pudo compilar el APK</string>
     <string name="an_resolving_dependencies">Resolviendo dependencias…</string>
     <string name="an_compiling_source">Compilando el código fuente…</string>

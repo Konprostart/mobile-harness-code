@@ -37,6 +37,7 @@
     <string name="an_project_cleaned">تم تنظيف المشروع بنجاح</string>
     <string name="an_debug_apk_built">تم بناء APK التصحيح بنجاح</string>
     <string name="an_build_cancelled">تم إلغاء بناء Android</string>
+    <string name="an_build_device_blocked">الهاتف ساخن جدًا أو ذاكرته منخفضة جدًا لبدء البناء الآن.</string>
     <string name="an_could_not_build_apk">تعذّر بناء APK</string>
     <string name="an_resolving_dependencies">جارٍ حل التبعيات…</string>
     <string name="an_compiling_source">جارٍ تجميع الشيفرة المصدرية…</string>

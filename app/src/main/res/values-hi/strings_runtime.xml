@@ -65,6 +65,7 @@
     <string name="rt_exec_stopping">सुरक्षित रूप से रोका जा रहा है…</string>
     <string name="rt_exec_working_in">%1$s में काम चल रहा है</string>
     <string name="rt_exec_task_completed">कार्य पूरा हुआ</string>
+    <string name="rt_exec_wake_budget_exhausted">लंबे समय तक चलने की सीमा पूरी हो गई। कार्य जारी है, लेकिन Android फ़ोन की सुरक्षा के लिए इसे धीमा कर सकता है।</string>
     <string name="rt_exec_finished_in">Mobile Harness Code ने %1$s में काम पूरा कर लिया।</string>
     <string name="rt_exec_task_attention">कार्य पर ध्यान देने की ज़रूरत है</string>
     <string name="rt_exec_could_not_finish">Mobile Harness Code कार्य पूरा नहीं कर सका।</string>

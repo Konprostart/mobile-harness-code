@@ -37,6 +37,7 @@
     <string name="an_project_cleaned">Ο καθαρισμός του έργου ολοκληρώθηκε</string>
     <string name="an_debug_apk_built">Το debug APK δημιουργήθηκε</string>
     <string name="an_build_cancelled">Το build Android ακυρώθηκε</string>
+    <string name="an_build_device_blocked">Το τηλέφωνο έχει υπερθερμανθεί ή έχει πολύ λίγη μνήμη για να ξεκινήσει build τώρα.</string>
     <string name="an_could_not_build_apk">Δεν ήταν δυνατή η δημιουργία του APK</string>
     <string name="an_resolving_dependencies">Επίλυση εξαρτήσεων…</string>
     <string name="an_compiling_source">Μεταγλώττιση πηγαίου κώδικα…</string>

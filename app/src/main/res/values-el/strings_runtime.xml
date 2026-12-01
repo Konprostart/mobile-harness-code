@@ -65,6 +65,7 @@
     <string name="rt_exec_stopping">Ασφαλής διακοπή…</string>
     <string name="rt_exec_working_in">Εργασία σε %1$s</string>
     <string name="rt_exec_task_completed">Η εργασία ολοκληρώθηκε</string>
+    <string name="rt_exec_wake_budget_exhausted">Συμπληρώθηκε το όριο μακράς εκτέλεσης. Η εργασία συνεχίζεται, αλλά το Android μπορεί να την επιβραδύνει για να προστατεύσει το τηλέφωνο.</string>
     <string name="rt_exec_finished_in">Το Mobile Harness Code ολοκλήρωσε την εργασία σε %1$s.</string>
     <string name="rt_exec_task_attention">Η εργασία χρειάζεται προσοχή</string>
     <string name="rt_exec_could_not_finish">Το Mobile Harness Code δεν μπόρεσε να ολοκληρώσει την εργασία.</string>

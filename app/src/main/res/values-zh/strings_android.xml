@@ -37,6 +37,7 @@
     <string name="an_project_cleaned">项目已成功清理</string>
     <string name="an_debug_apk_built">调试 APK 构建成功</string>
     <string name="an_build_cancelled">Android 构建已取消</string>
+    <string name="an_build_device_blocked">手机过热或内存不足，暂时无法开始构建。</string>
     <string name="an_could_not_build_apk">无法构建 APK</string>
     <string name="an_resolving_dependencies">正在解析依赖项…</string>
     <string name="an_compiling_source">正在编译源代码…</string>
