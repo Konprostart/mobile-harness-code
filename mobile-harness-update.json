@@ -1,12 +1,12 @@
 {
-  "versionCode": 66,
-  "versionName": "1.26.3",
-  "notes": "Startup crash-loop recovery. A corrupt stored state or a failing view model used to leave the app in an endless \"keeps stopping\" loop with no way out. A new startup guard counts real uncaught exceptions (two within ten minutes) and launches that never reached a usable screen and never stopped gracefully (three within thirty minutes); when either threshold is hit the app opens a dedicated recovery screen instead of crashing again. The recovery screen depends on no view model, repository or network, so it still opens when the normal UI cannot: it offers a normal retry, a one-launch safe mode that skips only the optional startup work over persisted state, and the recorded crash details, which can be copied. Recovery never deletes user data — it clears only the guard's own counters. A launch is counted as failed only when it never became usable AND never reached onStop, so opening and closing the app quickly can no longer force a healthy install into recovery. Crash history in Developer Tools is unchanged. Existing permission, approval, root and signing handling are unchanged. This APK is SIGNED (V1+V2+V3); install mobile-harness-online.apk.",
+  "versionCode": 67,
+  "versionName": "1.26.4",
+  "notes": "Wi-Fi kept awake while a task runs. Many phones power the Wi-Fi radio down shortly after the screen turns off, which cut long agent turns and dependency downloads in half: the model stream stalled mid-response and came back as a connection error. A Wi-Fi lock is now held for exactly as long as a runtime task is executing - from the moment it starts until it completes, fails, is cancelled, the CPU wake-lock budget is spent, or the service is destroyed - and released on every one of those paths, so nothing keeps draining the battery afterwards. The lock mode follows the platform: the low-latency mode on Android 10 and later, the high-performance mode on older releases. It is booked against the task rather than the CPU wake-lock refresh, because the platform puts no timeout on a Wi-Fi lock and re-taking it on every refresh would drop the radio for a moment each time. A phone without a Wi-Fi radio, or a platform that refuses the lock, simply runs the task without it; the task is never failed because of the radio. No new permission was requested: holding a Wi-Fi lock only requires WAKE_LOCK, which the CPU wake lock already used, so the manifest is unchanged. Covers all four agents (Claude Code, Antigravity, DeepSeek Harness, Goose) and in-app builds. Existing permission, approval, root and signing handling are unchanged. This APK is SIGNED (V1+V2+V3); install mobile-harness-online.apk.",
   "artifacts": {
     "online": {
-      "url": "https://github.com/Konprostart/mobile-harness-code/releases/download/v1.26.3/mobile-harness-online.apk",
-      "sha256": "5f67f07108d3e5d196edaccbb2481f0c287a4660056ac9bd5e98ef653af1c3e1",
-      "sizeBytes": 111872399
+      "url": "https://github.com/Konprostart/mobile-harness-code/releases/download/v1.26.4/mobile-harness-online.apk",
+      "sha256": "ac4fd678b495decd6f0934ec013cee895568ff7e0f9b2cbaf04bd4c7af1931e5",
+      "sizeBytes": 111877721
     }
   }
 }

@@ -1,19 +1,20 @@
-# APK Verification Report — startup crash-loop recovery (v1.26.3)
+# APK Verification Report — Wi-Fi lock during runtime tasks (v1.26.4)
 
-Generated: 2026-12-01 18:25:00 UTC
-File: dist/apk/mobile-harness-online-1.26.3-signing-2026-12-01.apk
-Size: 111872399 bytes
-SHA-256: 5f67f07108d3e5d196edaccbb2481f0c287a4660056ac9bd5e98ef653af1c3e1
-Release: https://github.com/Konprostart/mobile-harness-code/releases/tag/v1.26.3
-Source: commit f696835 (tag v1.26.3)
-CI: run 46711715390 built, tested, linted and published the unsigned APK; the
-    signed build below replaced that asset. The digest GitHub reports for the
-    published asset is sha256:5f67f07108d3e5d196edaccbb2481f0c287a4660056ac9bd5e98ef653af1c3e1,
+Generated: 2026-12-01 20:20:00 UTC
+File: dist/apk/mobile-harness-online-1.26.4-signing-2026-12-01.apk
+Size: 111877721 bytes
+SHA-256: ac4fd678b495decd6f0934ec013cee895568ff7e0f9b2cbaf04bd4c7af1931e5
+Release: https://github.com/Konprostart/mobile-harness-code/releases/tag/v1.26.4
+Source: commit 8a02d99 (tag v1.26.4)
+CI: run 46731494483 built, tested and linted main; run 46733395868 built, tested,
+    linted and published the unsigned APK for the tag; the signed build below
+    replaced that asset. The digest GitHub reports for the published asset is
+    sha256:ac4fd678b495decd6f0934ec013cee895568ff7e0f9b2cbaf04bd4c7af1931e5,
     which matches the SHA-256 above.
 
 ## Identity
 ```
-package: name='com.mobileharness.code' versionCode='66' versionName='1.26.3' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'
+package: name='com.mobileharness.code' versionCode='67' versionName='1.26.4' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'
 minSdkVersion:'28'
 targetSdkVersion:'28'
 ```
@@ -28,13 +29,12 @@ Signer #1 certificate DN: CN=Mobile Harness Code, OU=Mobile, O=Konprostart, L=In
 Signer #1 certificate SHA-256 digest: f72043e45e10a2974925e38569d4b09db176dee4caf156eb98e90ff930a5750f
 ```
 Same release certificate as every previous release; upgrades install in place over
-an existing v1.26.2 install (package unchanged, versionCode increased 65 → 66).
+an existing v1.26.3 install (package unchanged, versionCode increased 66 → 67).
 
 Scheme coverage is reported by `apksigner verify --min-sdk-version 21`: all three
 schemes are present. Without that flag apksigner derives minSdk 28 from the
-manifest and stops reporting v1/v2 as unnecessary, which is why earlier reports
-under-stated the coverage. `META-INF/MANIFEST.MF`, `META-INF/CERT.SF` and
-`META-INF/CERT.RSA` are physically present in the archive.
+manifest and stops reporting v1/v2 as unnecessary. `META-INF/MANIFEST.MF`,
+`META-INF/CERT.SF` and `META-INF/CERT.RSA` are physically present in the archive.
 
 ## ZIP alignment (16 KiB pages)
 ```
@@ -66,29 +66,36 @@ in ELF section-name ordering (identical code and data).
 
 ## Changes from this pass present in dex
 ```
-CrashGuard, CrashGuardPolicy, CrashGuardState, RecoveryScreen
+WifiLockGuard, WifiLockGuard$Result, WifiLockPolicy, WifiLockMode,
+acquirePlatformWifiLock, releasePlatformWifiLock
 ```
-New string resources `recovery_title`, `recovery_body`, `recovery_data_safe`,
-`recovery_try_again`, `recovery_safe_mode`, `recovery_safe_mode_help`,
-`recovery_details_show`, `recovery_details_hide`, `recovery_details_title`,
-`recovery_copy_details`, `recovery_copied`, `recovery_no_details`,
-`recovery_history_title`, `recovery_history_entry`, `recovery_evidence_crashes`,
-`recovery_evidence_launches` and `recovery_safe_mode_active` are present in
-resources.arsc and translated in ar, el, es, hi, ru and zh.
+
+## Permission surface
+
+No manifest change in this release. Holding a Wi-Fi lock
+(`WifiManager.createWifiLock`) requires only `android.permission.WAKE_LOCK`,
+which the CPU wake lock already declared. `ACCESS_WIFI_STATE`,
+`CHANGE_WIFI_STATE`, `ACCESS_FINE_LOCATION` and `NEARBY_WIFI_DEVICES` are
+deliberately absent: the feature never reads or changes Wi-Fi state, it only
+asks the platform to keep the radio powered. `WifiLockWiringTest` pins this.
 
 ## Safety properties verified by tests
 
-- `CrashGuardPolicyTest` (17 tests): crash-loop threshold, launch threshold,
-  window expiry, graceful-stop exemption, process-restart and reboot handling,
-  corrupt guard state, healthy reset, usable-stage gate.
-- `RecoverySafetyGuardsTest` (6 tests): the recovery screen does not reference
-  MainViewModel, CrashGuard deletes no user data, crash history is never cleared
-  from recovery, the activity does not construct the view model in recovery mode,
-  and a single crash handler feeds both consumers.
+- `WifiLockGuardTest` (17 tests): acquisition on task start, idempotent second
+  acquire, release, double release, release without acquire, missing radio,
+  refused lock, throwing platform calls, release that throws, task cancellation
+  followed by re-acquisition, refusal retried by the next task, three full task
+  cycles, and the mode chosen for API 28 versus API 29+ (checked against the
+  values the platform declares: 1, 3 and 4).
+- `WifiLockWiringTest` (15 tests): exactly one acquisition site, no acquire or
+  release on progress updates, no release on a stop request, release on
+  complete/failure, cancellation, service destruction and CPU budget exhaustion,
+  reference counting disabled, mode taken from the per-SDK policy, platform
+  failures contained, and the CPU wake-lock budget left intact.
 
 ## Publication
 
-Released as `mobile-harness-online.apk` on GitHub Release v1.26.3.
+Released as `mobile-harness-online.apk` on GitHub Release v1.26.4.
 The asset published in the release is byte-for-byte the local signed build and
 both SHA-256 values are
-`5f67f07108d3e5d196edaccbb2481f0c287a4660056ac9bd5e98ef653af1c3e1`.
+`ac4fd678b495decd6f0934ec013cee895568ff7e0f9b2cbaf04bd4c7af1931e5`.
