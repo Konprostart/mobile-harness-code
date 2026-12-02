@@ -1,20 +1,20 @@
-# APK Verification Report — OpenCode Go provider (v1.26.7)
+# APK Verification Report — DeepSeek models and thinking effort (v1.26.8)
 
-Generated: 2026-12-02 10:25:00 UTC
-File: dist/apk/mobile-harness-online-1.26.7-signing-2026-12-02.apk
-Size: 111924186 bytes
-SHA-256: d0a9593daa650a2a39dda6578a8c7883e7ebf9536fe4eab26dad85d1ba93daf9
-Release: https://github.com/Konprostart/mobile-harness-code/releases/tag/v1.26.7
-Source: commit 0476d13 (tag v1.26.7)
-CI: run 46853034975 built, tested and linted main; run 46855497714 built, tested,
+Generated: 2026-12-02 13:25:00 UTC
+File: dist/apk/mobile-harness-online-1.26.8-signing-2026-12-02.apk
+Size: 111947316 bytes
+SHA-256: ca9a5e5d849e676c93ab83ed03d13b0001f9b90c4eec5c0c36e72b10632d6f57
+Release: https://github.com/Konprostart/mobile-harness-code/releases/tag/v1.26.8
+Source: commit 53e02ad (tag v1.26.8)
+CI: run 46884415854 built, tested and linted main; run 46886517907 built, tested,
     linted and published the unsigned APK for the tag; the signed build below
     replaced that asset. The digest GitHub reports for the published asset is
-    sha256:d0a9593daa650a2a39dda6578a8c7883e7ebf9536fe4eab26dad85d1ba93daf9,
+    sha256:ca9a5e5d849e676c93ab83ed03d13b0001f9b90c4eec5c0c36e72b10632d6f57,
     which matches the SHA-256 above.
 
 ## Identity
 ```
-package: name='com.mobileharness.code' versionCode='70' versionName='1.26.7' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'
+package: name='com.mobileharness.code' versionCode='71' versionName='1.26.8' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'
 minSdkVersion:'28'
 targetSdkVersion:'28'
 ```
@@ -29,7 +29,7 @@ Signer #1 certificate DN: CN=Mobile Harness Code, OU=Mobile, O=Konprostart, L=In
 Signer #1 certificate SHA-256 digest: f72043e45e10a2974925e38569d4b09db176dee4caf156eb98e90ff930a5750f
 ```
 Same release certificate as every previous release; upgrades install in place over
-an existing v1.26.6 install (package unchanged, versionCode increased 69 → 70).
+an existing v1.26.7 install (package unchanged, versionCode increased 70 → 71).
 
 Scheme coverage is reported by `apksigner verify --min-sdk-version 21`: all three
 schemes are present. Without that flag apksigner derives minSdk 28 from the
@@ -67,96 +67,107 @@ in ELF section-name ordering (identical code and data).
 The bundled offline Antigravity package is unchanged and still present:
 `assets/runtime/pocketdev-agy-arm64-2026.09.1.tar.zst`, 41870025 bytes.
 
-## OpenCode Go surface
+## DeepSeek surface
 
-Go is a distinct `ProviderKind`, not a second URL on Zen. Both live on
-opencode.ai but on different paths and under different subscriptions, so
-`OPENCODE_GO` pins its own endpoint, protocol, key slot and default model:
-
-```
-endpoint    https://opencode.ai/inference/go/anthropic
-protocol    ProviderProtocol.ANTHROPIC_GATEWAY
-default     deepseek-v4.1-flash
-fixedBaseUrl / fixedProtocol = true   (a stored profile cannot repoint it)
-```
-
-`x-opencode-session` is the one header Go requires and nothing else supplies. It
-is a routing hint rather than a credential, so it is derived from the project id
-(`ses_` + alphanumerics, capped at 48 characters) instead of the conversation.
-That makes it stable across turns, restarts and checkpoint restores, which is
-what keeps Go's routing and prompt cache warm.
-
-Where the header is emitted:
+The official provider now models what api.deepseek.com actually serves. The
+catalogue is exactly two models — the same two the `/models` endpoint returns —
+so the picker was never hiding anything; what was wrong was the ids and the
+knowledge around them:
 
 ```
-DeepSeek Harness   dedicated `opencode-go` route, written to settings.yaml as a
-                   per-provider `headers:` block
-Claude Code        joins the existing launch-header path, so it passes the same
-                   base-URL origin gate as custom headers
-ProviderApiClient  model discovery, connection test and sidekick calls, seeded
-                   from the last opened project
+deepseek-flash     DeepSeek-V4.1-Flash   1 048 576 ctx   393 216 out   vision
+deepseek-v4-pro    DeepSeek-V4-Pro       1 048 576 ctx   393 216 out   text only
+
+retired 2026-07-24 and no longer offered:   deepseek-chat, deepseek-reasoner
+legacy alias, still accepted, not offered:  deepseek-v4-flash
+not a DeepSeek id at all:                   deepseek-v4.1-flash (OpenCode Go)
 ```
 
-Go is offered for DeepSeek Harness and Claude Code only. Goose has no channel for
-custom HTTP headers and Antigravity authenticates with a Google account, so
-offering Go there would produce a provider that always fails. Go is also
-deliberately absent from provider-rotation alternatives, which may not assume
-another subscription's key.
+The discontinued ids remain in `ModelPresets` for the providers that still serve
+them (Kimi, custom gateways, NVIDIA NIM) — only `ProviderKind.DEEPSEEK` lost
+them, which `providerPresetsOfferOnlyTheLiveModels` pins.
 
-Zen is untouched: same endpoint, same key slot, same model, same settings path.
-`zenKeepsItsOwnConfiguration`, `zenAndGoAreDistinctKinds` and
-`apiClientKeepsTheZenPathUntouched` pin that.
+Discovery is live and self-extending: `ModelResponseParser` reads the API's own
+`name` field as the label (DeepSeek spells it that way, not `display_name`), plus
+`context_window`, `max_output_tokens` and `input_modalities`. A model DeepSeek
+adds later therefore appears on the next Refresh with no app update. Metadata
+that the provider did not publish stays `null` rather than being invented as
+zero, and an empty `pricing` object no longer marks a model free.
+
+For the DeepSeek host, model discovery short-circuits to `/models` and
+`/v1/models`; the two undocumented `/anthropic/*` candidates are skipped, which
+removes two guaranteed round-trips from every refresh.
+
+Thinking effort (`low` / `high` / `max`, documented default `high`) is a plain
+preference — never vault material — chosen in the provider card and emitted as
+`output_config: {"effort": …}` in the Anthropic-format body. It is attached to
+DeepSeek requests only: `deepSeekEffortFor` returns null for every other kind,
+and `outputConfig` returns null for anything that is not a documented level, so
+"Default" leaves the body byte-identical to previous releases.
 
 ## Changes from this pass present in dex
 ```
-OPENCODE_GO, OPENCODE_GO_SESSION_HEADER
-isOpenCodeGoEndpoint, openCodeGoSessionId
-openCodeGoHeaders, openCodeGoAgentHeaders
-x-opencode-session, deepseek-v4.1-flash, opencode-go
+DeepSeekProvider, deepSeekReasoningEffort
+output_config, deepseek-flash, deepseek-v4-pro
 ```
-Present in resources.arsc: `provider_title_opencode_go`,
-`provider_subtitle_opencode_go`, `md_model_opencode_go_default` — the last of
-these in all seven shipped locales.
+Present in resources.arsc: `provider_deepseek_effort`,
+`provider_deepseek_effort_help`, `provider_deepseek_effort_default` and
+`st_effort_max` — all four in each of the seven shipped locales.
 
 ## Permission surface
 
-No manifest change in this release and no new permission. Go uses the same
-`oc_sk_…` bearer / `x-api-key` authentication path Zen already used, and the
-session header carries a project-derived id, never a secret.
+No manifest change in this release and no new permission. Effort is not a
+credential, so it lives in SharedPreferences next to the other provider settings
+rather than in `ApiKeyVault`; the backup export therefore cannot carry it, and
+nothing secret is stored or logged.
 
 ## Safety properties verified by tests
 
-- `OpenCodeGoProviderTest` (22 tests): the Go endpoint is recognised and Zen is
-  not mistaken for it; unrelated endpoints are not Go; the match ignores case;
-  the session id uses the `ses_` prefix, keeps only alphanumerics, is stable for
-  the same project, is bounded and never empty; Go requests carry the session
-  header and identify the client, while non-Go endpoints receive none; agent
-  headers are Go-only; Go is an anthropic-gateway kind at the documented endpoint
-  and defaults to `deepseek-v4.1-flash`; a stored profile cannot redirect the
-  endpoint; Go speaks Anthropic Messages over DSH; it is offered to DeepSeek
-  Harness and Claude Code and withheld where its session header cannot be sent;
-  it authenticates with a bearer token and an Anthropic-style key; Zen keeps its
-  own configuration; the two kinds are distinct and keep their own key and model
-  slots.
-- `OpenCodeGoWiringTest` (12 tests): DSH has a dedicated Go route; `settings.yaml`
-  forwards the session header; the DSH launch scopes it to the project; the
-  Claude Code launch environment carries it and the bridge scopes it per launch;
-  the header still passes the base-URL origin gate; the API client sends it on Go
-  requests and the Zen path is untouched; both provider labels and the model
-  label exist in every locale; the provider picker shows Go alongside Zen; model
-  discovery is public in the same way Zen's is.
-
-Intentional guard change: the DeepSeek Harness provider-count assertion moved
-7 → 8 for the added provider. No other existing test was modified.
+- `DeepSeekProviderTest` (20 tests): the catalogue is exactly the two documented
+  models, the model the user asked for (`DeepSeek V4.1 Flash`) is `deepseek-flash`
+  with its own name as the label, the two discontinued ids and the legacy alias
+  are not canonical, the OpenCode Go id `deepseek-v4.1-flash` is not a DeepSeek
+  model, lookup ignores case and surrounding space, the documented limits are
+  1 048 576 / 393 216, the official host and its gateway path are recognised while
+  OpenRouter, OpenCode and a look-alike host are not, discovery offers only
+  `/models` and `/v1/models` and never probes `/anthropic`, an explicit port
+  survives, other providers are untouched, the effort levels are exactly
+  `low`/`high`/`max` with `high` the default, `medium` is rejected, unset and
+  unknown values normalise to null, and `output_config` carries only `effort` and
+  is absent when no effort was chosen.
+- `DeepSeekProviderWiringTest` (24 tests): the default model, provider library,
+  rotation and picker fallback all use canonical ids; the retired presets survive
+  for other providers but not for DeepSeek; discovery parses `name`, context
+  window, output ceiling and modalities and the new fields are optional with
+  defaults; the offline cache round-trips them; discovery has no whitelist, so a
+  new model shows up; context windows, pricing and model-specific vision match
+  the documented figures; discovery skips the Anthropic probes; the effort
+  reaches the request body and the connection test, is omitted when unset, is
+  resolved only for DeepSeek, is passed on both app-side call paths, is stored as
+  a plain preference and validated before storage, is applied to the sidekick's
+  primary route only, and is shown only on the DeepSeek provider card with
+  localized labels.
+- `ModelResponseParserTest` (+12 tests): `name` becomes the label, an explicit
+  display name still wins, a name equal to the id is not repeated, DeepSeek and
+  OpenRouter metadata both parse, absent/zero/negative metadata stays null, an
+  explicit vision flag is honoured, an empty pricing object is not free, and an
+  unknown future model is parsed rather than filtered.
+- `AiCompatibilityTest` (+1 test): DeepSeek vision is model-specific — Flash yes,
+  Pro no.
+- Updated in place to encode the corrected facts (no assertion was weakened):
+  `ModelPresetsTest` (DeepSeek offers the two live models and none of the three
+  retired ids), `ContextManagerTest` (documented windows; the discontinued ids
+  claim none).
 
 ## Full suite
 
 ```
-classes=230  tests=1879  failures=0  errors=0  skipped=1
+classes=232  tests=1936  failures=0  errors=0  skipped=1
 ```
-1879 tests, up from 1845 in v1.26.6. The 34 new tests are the two classes above
-(22 contract, 12 wiring). The single skipped test is pre-existing.
-`lintOnlineRelease` passed locally in the same build and in CI.
+1936 tests, up from 1879 in v1.26.7. The 57 new tests are the four items above
+(20 contract, 24 wiring, 12 parser, 1 compatibility). The single skipped test is
+pre-existing. `lintOnlineRelease` passed locally in the same build and in CI
+(0 errors, 318 pre-existing warnings).
 
 ## Reproducing this artifact
 
@@ -168,16 +179,16 @@ gradle --no-daemon --max-workers=2 \
   assembleOnlineRelease testOnlineReleaseUnitTest lintOnlineRelease
 ```
 
-Without `MH_UPLOAD_*` the same command produces an unsigned APK and fails the
-release signing step, which is what CI runs before its own unsigned artifact is
-replaced by this signed build.
+Without `MH_UPLOAD_*` the same command produces an unsigned APK
+(`app-online-release-unsigned.apk`), which is what CI runs before its own
+unsigned artifact is replaced by this signed build.
 
 ## Publication
 
-Released as `mobile-harness-online.apk` on GitHub Release v1.26.7.
+Released as `mobile-harness-online.apk` on GitHub Release v1.26.8.
 The asset published in the release is byte-for-byte the local signed build and
 both SHA-256 values are
-`d0a9593daa650a2a39dda6578a8c7883e7ebf9536fe4eab26dad85d1ba93daf9`.
+`ca9a5e5d849e676c93ab83ed03d13b0001f9b90c4eec5c0c36e72b10632d6f57`.
 The published `mobile-harness-update.json` is byte-identical to the tracked
-manifest in this commit (1858 bytes, sha256
-`c3cf412cb03cdb3f89503a9fb433a85e95c77363df538afb012e3ceab4a4a333`).
+manifest in this repository (2368 bytes, sha256
+`a28db2656c0721527024147bf88c564274b4582cc38d0dac7360dd70f257406d`).
