@@ -148,18 +148,27 @@ class GooseAcpTest {
         val env = gooseProviderEnvironment(profile, "sk-secret")
         assertEquals("anthropic", env["GOOSE_PROVIDER"])
         assertEquals("claude-sonnet-4-6", env["GOOSE_MODEL"])
-        assertEquals("sk-secret", env["GOOSE_PROVIDER__API_KEY"])
+        // Goose reads the credential from the provider's own key name, never a generic variable.
+        assertEquals("sk-secret", env["ANTHROPIC_API_KEY"])
+        assertNull(env["GOOSE_PROVIDER__API_KEY"])
         assertEquals("approve", env["GOOSE_MODE"])
     }
 
     @Test
     fun providerEnvMapsOpenRouterAndCustomHost() {
         val openRouter = ProviderProfile(ProviderKind.LLM_ROUTER, model = "anthropic/claude-sonnet-4.6")
-        assertEquals("openrouter", gooseProviderEnvironment(openRouter, "k")["GOOSE_PROVIDER"])
+        val routerEnv = gooseProviderEnvironment(openRouter, "k")
+        assertEquals("openrouter", routerEnv["GOOSE_PROVIDER"])
+        assertEquals("k", routerEnv["OPENROUTER_API_KEY"])
+        // Goose appends `api/v1/chat/completions`, so the host must not carry our `/api` suffix.
+        assertEquals("https://openrouter.ai", routerEnv["OPENROUTER_HOST"])
 
         val custom = ProviderProfile(ProviderKind.CUSTOM, baseUrl = "https://api.example.com/v1", model = "gpt-4o")
-        assertEquals("openai", gooseProviderEnvironment(custom, "k")["GOOSE_PROVIDER"])
-        assertEquals("https://api.example.com/v1", gooseProviderEnvironment(custom, "k")["GOOSE_PROVIDER__HOST"])
+        val customEnv = gooseProviderEnvironment(custom, "k")
+        assertEquals("openai", customEnv["GOOSE_PROVIDER"])
+        assertEquals("k", customEnv["OPENAI_API_KEY"])
+        assertEquals("https://api.example.com/v1", customEnv["OPENAI_BASE_URL"])
+        assertNull(customEnv["GOOSE_PROVIDER__HOST"])
     }
 
     @Test

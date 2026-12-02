@@ -147,4 +147,5 @@
     <string name="rt_update_version_mismatch">Версия обновления не совпадает с манифестом</string>
     <string name="rt_update_signature_mismatch">Обновление не подписано ключом установленного приложения</string>
     <string name="rt_api_http_public">Незашифрованный http:// разрешён только для адресов локальной сети (например, 192.168.x.x, 10.x.x.x, Tailscale или .local). Для этого сервера используйте https://.</string>
+    <string name="rt_goose_api_key_missing">Goose не получил ключ API для этого провайдера. Сохраните ключ провайдера в настройках ещё раз и повторите попытку.</string>
 </resources>

@@ -147,4 +147,5 @@
     <string name="rt_update_version_mismatch">更新版本与其清单不一致</string>
     <string name="rt_update_signature_mismatch">更新未使用已安装应用的签名密钥签名</string>
     <string name="rt_api_http_public">未加密的 http:// 仅允许用于局域网地址（如 192.168.x.x、10.x.x.x、Tailscale 或 .local）。此服务器请使用 https://。</string>
+    <string name="rt_goose_api_key_missing">Goose 未收到此提供商的 API 密钥。请在设置中重新保存提供商密钥，然后重试。</string>
 </resources>

@@ -48,9 +48,10 @@ import org.json.JSONObject
  * JSON-RPC 2.0 handshake (`initialize` → `session/new` → `session/prompt`), streams the
  * `session/update` notifications into [RuntimeEvent]s, and routes every server-initiated
  * `session/request_permission` through the app's unified [PermissionController] approval system
- * (fail-closed: any error denies). Credentials are injected via `GOOSE_PROVIDER__API_KEY` env and
- * are never written to a plaintext config file; `GOOSE_MODE=approve` guarantees every tool call is
- * gated instead of auto-executed.
+ * (fail-closed: any error denies). The credential is injected through the provider-specific
+ * environment variable Goose reads for that provider (see [gooseApiKeyVariable]) and is never
+ * written to a plaintext config file; `GOOSE_MODE=approve` guarantees every tool call is gated
+ * instead of auto-executed.
  */
 class GooseRuntimeBridge(
     private val context: Context,
@@ -611,10 +612,17 @@ class GooseRuntimeBridge(
 
     private fun friendlyError(error: Throwable): String {
         val message = error.message.orEmpty()
+        // A missing credential is not a rejected one: Goose says "Required API key … is not set"
+        // when no key reached the process, and blaming the saved key there sends the user hunting
+        // for a problem that is not theirs.
+        when (gooseCredentialFailure(message)) {
+            GooseCredentialFailure.MISSING_KEY ->
+                return AppStrings.get(context, R.string.rt_goose_api_key_missing)
+            GooseCredentialFailure.REJECTED_KEY -> return "The provider rejected the saved API key."
+            GooseCredentialFailure.NONE -> Unit
+        }
         return when {
             message.contains("not installed", true) -> "Goose is not installed. Open Settings → Coding agent to install it."
-            message.contains("user not found", true) || message.contains("authentication", true) ||
-                message.contains("api key", true) -> "The provider rejected the saved API key."
             message.contains("Stopped by user") -> "Stopped by user"
             message.isBlank() -> "The Goose runtime could not start."
             else -> message.take(500)

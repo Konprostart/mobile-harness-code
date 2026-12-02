@@ -147,4 +147,5 @@
     <string name="rt_update_version_mismatch">Η έκδοση της ενημέρωσης δεν αντιστοιχεί στο manifest της</string>
     <string name="rt_update_signature_mismatch">Η ενημέρωση δεν έχει υπογραφεί με το κλειδί υπογραφής της εγκατεστημένης εφαρμογής</string>
     <string name="rt_api_http_public">Το απλό http:// επιτρέπεται μόνο για διευθύνσεις τοπικού δικτύου (όπως 192.168.x.x, 10.x.x.x, Tailscale ή .local). Χρησιμοποιήστε https:// για αυτόν τον διακομιστή.</string>
+    <string name="rt_goose_api_key_missing">Το Goose δεν έλαβε κλειδί API για αυτόν τον πάροχο. Αποθηκεύστε ξανά το κλειδί του παρόχου στις Ρυθμίσεις και δοκιμάστε ξανά.</string>
 </resources>

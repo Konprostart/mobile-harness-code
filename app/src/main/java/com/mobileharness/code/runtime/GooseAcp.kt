@@ -3,6 +3,7 @@ package com.mobileharness.code.runtime
 import com.mobileharness.code.model.ProviderKind
 import com.mobileharness.code.model.ProviderProfile
 import org.json.JSONObject
+import java.util.Locale
 
 /**
  * Pure Agent Client Protocol (ACP) helpers for Goose, with no Android dependencies.
@@ -214,29 +215,107 @@ object GooseAcp {
     }
 }
 
+/** Goose's built-in OpenRouter host. Goose appends `api/v1/chat/completions` to it. */
+internal const val GOOSE_OPENROUTER_HOST = "https://openrouter.ai"
+
+/** Goose's built-in Anthropic host. */
+internal const val GOOSE_ANTHROPIC_HOST = "https://api.anthropic.com"
+
+/** International Moonshot (Kimi) host; Goose's shipped default points at the China Mainland one. */
+internal const val GOOSE_MOONSHOT_INTERNATIONAL_HOST = "https://api.moonshot.ai"
+
 /**
- * Provider environment for a Goose session. Goose reads its model/provider from `GOOSE_PROVIDER`
- * and `GOOSE_MODEL`, and the credential from `GOOSE_PROVIDER__API_KEY` (never a plaintext config
- * file). `GOOSE_PROVIDER__HOST` points custom endpoints at their base URL.
+ * Provider-registry key Goose resolves `GOOSE_PROVIDER` against.
  *
- * Provider-name mapping is documented, not invented: names are the standard lowercase identifiers
- * Goose resolves against its provider registry. On-device verification of each provider is a
- * release checklist item — see the Goose runtime integration notes.
+ * These are the exact identifiers Goose registers, verified against the provider definitions
+ * shipped in Goose v1.61.1 (the version this app pins): the declarative providers register the
+ * JSON `name` field verbatim (`provider_registry.rs`, `entries.insert(config.name.clone(), …)`),
+ * and the built-in providers use their lowercase engine names. DeepSeek is registered as
+ * `custom_deepseek`, *not* `deepseek` (`deepseek.json` → `"name": "custom_deepseek"`).
+ */
+fun gooseProviderName(kind: ProviderKind): String = when (kind) {
+    ProviderKind.ANTHROPIC -> "anthropic"
+    ProviderKind.LLM_ROUTER -> "openrouter"
+    ProviderKind.DEEPSEEK -> "custom_deepseek"
+    ProviderKind.KIMI -> "moonshot"
+    ProviderKind.NVIDIA_NIM -> "nvidia"
+    ProviderKind.CUSTOM -> "openai"
+    else -> "anthropic"
+}
+
+/**
+ * Environment variable Goose reads this provider's credential from.
+ *
+ * Goose resolves a credential by looking up the key name the provider declares and reading the
+ * environment variable of that name (`Config::get_secret` → `env::var(key.to_uppercase())`). There
+ * is no generic `GOOSE_PROVIDER__API_KEY` lookup anywhere in Goose, so a key stored there is never
+ * seen and every provider fails with "Required API key … is not set".
+ */
+fun gooseApiKeyVariable(kind: ProviderKind): String = when (kind) {
+    ProviderKind.ANTHROPIC -> "ANTHROPIC_API_KEY"
+    ProviderKind.LLM_ROUTER -> "OPENROUTER_API_KEY"
+    ProviderKind.DEEPSEEK -> "DEEPSEEK_API_KEY"
+    ProviderKind.KIMI -> "MOONSHOT_API_KEY"
+    ProviderKind.NVIDIA_NIM -> "NVIDIA_API_KEY"
+    ProviderKind.CUSTOM -> "OPENAI_API_KEY"
+    else -> "ANTHROPIC_API_KEY"
+}
+
+/**
+ * Endpoint overrides, keyed by the variable Goose actually reads for each provider.
+ *
+ * Base URLs are converted to Goose's own convention rather than passed through:
+ *  - OpenRouter: Goose appends `api/v1/chat/completions` to the host, so our `/api` suffix is
+ *    stripped (otherwise the request would go to `/api/api/v1/...`).
+ *  - Kimi: Goose's moonshot definition points at `https://api.moonshot.cn/v1/chat/completions`;
+ *    `MOONSHOT_BASE_URL` moves it to the matching international `…/v1` endpoint.
+ *  - DeepSeek and NVIDIA ship a fixed base URL in their Goose definition and expose no override,
+ *    so no endpoint variable is emitted for them.
+ */
+fun gooseEndpointEnvironment(profile: ProviderProfile): Map<String, String> = when (profile.kind) {
+    ProviderKind.ANTHROPIC ->
+        mapOf("ANTHROPIC_HOST" to profile.resolvedBaseUrl.trim().trimEnd('/').ifBlank { GOOSE_ANTHROPIC_HOST })
+    ProviderKind.LLM_ROUTER ->
+        mapOf("OPENROUTER_HOST" to gooseOpenRouterHost(profile.resolvedBaseUrl))
+    ProviderKind.KIMI ->
+        mapOf("MOONSHOT_BASE_URL" to gooseKimiBaseUrl(profile.resolvedBaseUrl))
+    ProviderKind.CUSTOM -> {
+        val baseUrl = profile.resolvedBaseUrl.trim().trimEnd('/')
+        if (baseUrl.isBlank()) emptyMap() else mapOf("OPENAI_BASE_URL" to baseUrl)
+    }
+    ProviderKind.DEEPSEEK, ProviderKind.NVIDIA_NIM -> emptyMap()
+    else -> emptyMap()
+}
+
+/** Strips the app-side `/api` suffix so Goose builds `<host>/api/v1/chat/completions`. */
+internal fun gooseOpenRouterHost(baseUrl: String): String {
+    val trimmed = baseUrl.trim().trimEnd('/')
+    val host = if (trimmed.endsWith("/api")) trimmed.removeSuffix("/api").trimEnd('/') else trimmed
+    return host.ifBlank { GOOSE_OPENROUTER_HOST }
+}
+
+/**
+ * OpenAI-style Kimi endpoint for `MOONSHOT_BASE_URL`. The app stores Kimi as an Anthropic-compatible
+ * `…/anthropic` URL; Goose's moonshot provider is OpenAI-engine, so the `/anthropic` segment is
+ * dropped and a `/v1` base path is used (Goose appends `chat/completions` to a version segment).
+ */
+internal fun gooseKimiBaseUrl(baseUrl: String): String {
+    val trimmed = baseUrl.trim().trimEnd('/')
+    val withoutAnthropic = trimmed.removeSuffix("/anthropic").trimEnd('/')
+    val host = withoutAnthropic.ifBlank { GOOSE_MOONSHOT_INTERNATIONAL_HOST }
+    return if (host.endsWith("/v1")) host else "$host/v1"
+}
+
+/**
+ * Provider environment for a Goose session: `GOOSE_PROVIDER`/`GOOSE_MODEL` select the provider and
+ * model, the credential goes into the provider-specific variable Goose reads, and endpoint
+ * overrides use the matching Goose variable. The secret is never written to a plaintext config file.
  */
 fun gooseProviderEnvironment(profile: ProviderProfile, secret: String): Map<String, String> {
-    val providerName = when (profile.kind) {
-        ProviderKind.ANTHROPIC -> "anthropic"
-        ProviderKind.LLM_ROUTER -> "openrouter"
-        ProviderKind.DEEPSEEK -> "deepseek"
-        ProviderKind.KIMI -> "moonshot"
-        ProviderKind.NVIDIA_NIM -> "nvidia"
-        ProviderKind.CUSTOM -> "openai"
-        else -> "anthropic"
-    }
     val environment = linkedMapOf(
-        "GOOSE_PROVIDER" to providerName,
+        "GOOSE_PROVIDER" to gooseProviderName(profile.kind),
         "GOOSE_MODEL" to profile.model,
-        "GOOSE_PROVIDER__API_KEY" to secret,
+        gooseApiKeyVariable(profile.kind) to secret,
         // Fail-closed approvals: route every tool call through the app's unified permission system.
         "GOOSE_MODE" to "approve",
         // Bound the autonomous loop the same way the other CLIs do (Claude Code uses --max-turns 25).
@@ -245,12 +324,52 @@ fun gooseProviderEnvironment(profile: ProviderProfile, secret: String): Map<Stri
         "GOOSE_DISABLE_KEYRING" to "1",
         "GOOSE_DISABLE_SESSION_NAMING" to "true",
     )
-    // Custom endpoints need their base URL; fixed-base providers resolve their own host.
-    val host = when (profile.kind) {
-        ProviderKind.CUSTOM -> profile.resolvedBaseUrl.trim().trimEnd('/').ifBlank { null }
-        ProviderKind.NVIDIA_NIM -> profile.kind.defaultBaseUrl.trim().trimEnd('/')
-        else -> null
-    }
-    if (!host.isNullOrBlank()) environment["GOOSE_PROVIDER__HOST"] = host
+    environment.putAll(gooseEndpointEnvironment(profile))
     return environment
+}
+
+/** Why Goose refused a session, as far as credentials are concerned. */
+enum class GooseCredentialFailure {
+    /** No credential reached Goose: the provider was never given a key. */
+    MISSING_KEY,
+
+    /** A credential was supplied and the provider rejected it. */
+    REJECTED_KEY,
+
+    /** The failure is not credential-related. */
+    NONE,
+}
+
+/**
+ * Classifies Goose's credential diagnostics so the two failure modes are never conflated.
+ *
+ * Goose reports a missing credential as "Required API key … is not set" (or, for declarative
+ * providers, "missing required key …"). Blaming the saved key for that would be wrong — the key
+ * simply never arrived. Missing-key markers are therefore checked *before* rejection markers,
+ * because a rejection message may also contain the words "api key".
+ */
+fun gooseCredentialFailure(message: String): GooseCredentialFailure {
+    val text = message.lowercase(Locale.ROOT)
+    if (text.isBlank()) return GooseCredentialFailure.NONE
+    val missingMarkers = listOf(
+        "is not set",
+        "not configured",
+        "missing required key",
+        "required api key",
+        "no api key",
+        "api key is required",
+    )
+    if (missingMarkers.any(text::contains)) return GooseCredentialFailure.MISSING_KEY
+    val rejectedMarkers = listOf(
+        "user not found",
+        "authentication",
+        "invalid api key",
+        "incorrect api key",
+        "unauthorized",
+        "api key",
+        "http 401",
+        "http 403",
+    )
+    if (rejectedMarkers.any(text::contains)) return GooseCredentialFailure.REJECTED_KEY
+    return GooseCredentialFailure.NONE
 }
