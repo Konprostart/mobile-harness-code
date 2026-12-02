@@ -1,12 +1,12 @@
 {
-  "versionCode": 73,
-  "versionName": "1.26.10",
-  "notes": "Goose now works with every provider it offers. The bridge was handing Goose the API key as GOOSE_PROVIDER__API_KEY and the endpoint as GOOSE_PROVIDER__HOST, but Goose has no such variables: it reads the exact environment variable named by the provider's own key (ANTHROPIC_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY, DEEPSEEK_API_KEY, MOONSHOT_API_KEY, NVIDIA_API_KEY). So no key ever reached Goose, and every model failed the same way. Two further defects: DeepSeek is registered in Goose as custom_deepseek, not deepseek, so the provider was never found; and a custom endpoint was ignored, leaving requests pointed at api.openai.com. All of it is corrected -- provider name, credential variable and endpoint variable -- and Kimi is moved from Goose's China Mainland default to the international endpoint (MOONSHOT_BASE_URL=https://api.moonshot.ai/v1). OpenRouter's host is passed without the app's /api suffix because Goose appends api/v1/chat/completions itself. A missing key is no longer reported as a rejected key: \"Required API key ... is not set\" now says the key did not reach Goose, in all seven languages. Keys stay in the same encrypted vault and are only forwarded to the process; nothing is re-saved, migrated or deleted, and your saved provider selection, model and key are used as they are. Claude Code, Antigravity, OpenCode Zen and Go, DeepSeek, MCP, SSH, GROM, signing and the security model are unchanged. This APK is SIGNED (V1+V2+V3); install mobile-harness-online.apk.",
+  "versionCode": 74,
+  "versionName": "1.26.11",
+  "notes": "Claude Code now follows DeepSeek's official integration recipe exactly, and the Anthropic API key path is corrected. DeepSeek was missing three documented settings: CLAUDE_CODE_AUTO_COMPACT_WINDOW (786432) so the CLI does not compact at its Claude-shaped default long before the model's 1M window, CLAUDE_CODE_EFFORT_LEVEL carrying your saved low/high/max choice, and the [1m] context marker on the main, opus and sonnet model aliases. The marker is applied only for DeepSeek and is stripped again for the app's own API calls, so it can never leak into another provider. Three variables that Claude Code does not read at all -- ANTHROPIC_SMALL_MODEL, ANTHROPIC_FAST_MODEL and CLAUDE_CODE_DISABLE_TOKEN_COUNTING -- are gone; they were silently ignored, so token counting never actually stopped. Gateway model discovery is now enabled only where it can matter. For the official Anthropic API only ANTHROPIC_API_KEY is set now: sending the key as ANTHROPIC_AUTH_TOKEN too made Claude Code use the Authorization: Bearer path, which is the OAuth route, not the API-key one. A session watchdog reports a real stall instead of waiting forever -- 15 minutes with no output at all, while a slow answer that is still streaming keeps the session alive and is never cut off. A missing key is no longer reported as a rejected key. The Goose fix from v1.26.10, OpenCode Zen and Go, Antigravity, MCP, SSH, GROM, the encrypted key vault and the signing identity are unchanged. This APK is SIGNED (V1+V2+V3) and passes a full install-time structural check; install mobile-harness-online.apk.",
   "artifacts": {
     "online": {
-      "url": "https://github.com/Konprostart/mobile-harness-code/releases/download/v1.26.10/mobile-harness-online.apk",
-      "sha256": "70b648ffef514f8eecb0095c600a7b7f4ce103e53f6a08daf95a0935498071c5",
-      "sizeBytes": 111952552
+      "url": "https://github.com/Konprostart/mobile-harness-code/releases/download/v1.26.11/mobile-harness-online.apk",
+      "sha256": "0e0e8b3ba606722b391eba30d0faf84c3ba4f05b912c55f3cd0d3f19dd42d7b7",
+      "sizeBytes": 111945933
     }
   }
 }
