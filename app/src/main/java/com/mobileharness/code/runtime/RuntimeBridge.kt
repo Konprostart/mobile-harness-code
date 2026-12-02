@@ -5,6 +5,8 @@ import com.mobileharness.code.model.ChangeItem
 import com.mobileharness.code.model.AgentKind
 import com.mobileharness.code.model.ProviderProfile
 import com.mobileharness.code.model.ProjectKind
+import com.mobileharness.code.model.ProviderKind
+import com.mobileharness.code.model.ProviderProtocol
 import com.mobileharness.code.model.providerProtocolForAgent
 import com.mobileharness.code.model.RecoveryDecision
 import com.mobileharness.code.model.RuntimeEvent
@@ -65,6 +67,9 @@ object RuntimeLaunchConfigBuilder {
      * @param sessionSeed project id used to derive the OpenCode Go session id. Go requires an
      *   `x-opencode-session` header on every inference call; deriving it from the project keeps it
      *   stable across turns so Go's routing and prompt cache stay warm.
+     * @param reasoningEffort the user's saved DeepSeek thinking effort. Applied only to DeepSeek:
+     *   Claude Code reads it as `CLAUDE_CODE_EFFORT_LEVEL`, while the app-side HTTP client sends
+     *   the same value as `output_config.effort`.
      */
     fun build(
         profile: ProviderProfile,
@@ -72,6 +77,7 @@ object RuntimeLaunchConfigBuilder {
         localGatewayUrl: String? = null,
         customHeaders: Map<String, String> = emptyMap(),
         sessionSeed: String = "",
+        reasoningEffort: String = "",
     ): RuntimeLaunchConfig {
         val environment = linkedMapOf(
             "DISABLE_AUTOUPDATER" to "1",
@@ -81,8 +87,9 @@ object RuntimeLaunchConfigBuilder {
             "DISABLE_TELEMETRY" to "1",
             "DISABLE_ERROR_REPORTING" to "1",
         )
-        when (providerProtocolForAgent(profile, AgentKind.CLAUDE_CODE)) {
-            com.mobileharness.code.model.ProviderProtocol.CLAUDE_LOGIN -> {
+        val protocol = providerProtocolForAgent(profile, AgentKind.CLAUDE_CODE)
+        when (protocol) {
+            ProviderProtocol.CLAUDE_LOGIN -> {
                 require(!authToken.isNullOrBlank()) { "Enter a Claude subscription token first" }
                 environment["CLAUDE_CODE_OAUTH_TOKEN"] = authToken
                 // Claude Code gives API-key variables precedence over OAuth. Explicitly
@@ -90,22 +97,22 @@ object RuntimeLaunchConfigBuilder {
                 environment["ANTHROPIC_API_KEY"] = ""
                 environment["ANTHROPIC_AUTH_TOKEN"] = ""
             }
-            com.mobileharness.code.model.ProviderProtocol.ANTHROPIC -> {
+            ProviderProtocol.ANTHROPIC -> {
                 environment["ANTHROPIC_BASE_URL"] = profile.baseUrl.trimEnd('/')
                 environment["ANTHROPIC_MODEL"] = profile.model
             }
-            com.mobileharness.code.model.ProviderProtocol.ANTHROPIC_GATEWAY -> {
+            ProviderProtocol.ANTHROPIC_GATEWAY -> {
                 // Claude Code appends /v1/messages itself; accept base URLs entered with or
                 // without /v1 so the agent hits the same endpoint as Test connection.
                 environment["ANTHROPIC_BASE_URL"] = profile.baseUrl.trim().trimEnd('/').removeSuffix("/v1")
                 environment["ANTHROPIC_MODEL"] = profile.model
             }
-            com.mobileharness.code.model.ProviderProtocol.OPENROUTER -> {
+            ProviderProtocol.OPENROUTER -> {
                 environment["ANTHROPIC_BASE_URL"] = (localGatewayUrl ?: profile.resolvedBaseUrl).trimEnd('/')
                 environment["ANTHROPIC_MODEL"] = profile.model
             }
-            com.mobileharness.code.model.ProviderProtocol.OPENAI_RESPONSES,
-            com.mobileharness.code.model.ProviderProtocol.OPENAI_CHAT,
+            ProviderProtocol.OPENAI_RESPONSES,
+            ProviderProtocol.OPENAI_CHAT,
             -> {
                 require(!localGatewayUrl.isNullOrBlank()) { "A local format gateway is required for this provider" }
                 environment["ANTHROPIC_BASE_URL"] = localGatewayUrl.trimEnd('/')
@@ -113,23 +120,57 @@ object RuntimeLaunchConfigBuilder {
             }
         }
         val runtimeModel = environment["ANTHROPIC_MODEL"] ?: profile.model
-        if (profile.kind.protocol != com.mobileharness.code.model.ProviderProtocol.CLAUDE_LOGIN) {
-            environment["ANTHROPIC_DEFAULT_OPUS_MODEL"] = runtimeModel
-            environment["ANTHROPIC_DEFAULT_SONNET_MODEL"] = runtimeModel
-            environment["ANTHROPIC_DEFAULT_HAIKU_MODEL"] = runtimeModel
-            environment["ANTHROPIC_SMALL_MODEL"] = runtimeModel
-            environment["ANTHROPIC_FAST_MODEL"] = runtimeModel
-            environment["CLAUDE_CODE_SUBAGENT_MODEL"] = runtimeModel
-            environment["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"] = "1"
-            environment["CLAUDE_CODE_DISABLE_TOKEN_COUNTING"] = "1"
-            environment["DISABLE_TELEMETRY"] = "1"
+        if (protocol != ProviderProtocol.CLAUDE_LOGIN) {
+            val aliasModel = ClaudeCodeLaunchPolicy.cliModel(profile, runtimeModel)
+            val backgroundModel = ClaudeCodeLaunchPolicy.backgroundModel(profile, runtimeModel)
+            // `--model` and ANTHROPIC_MODEL must agree, because the flag wins over the variable.
+            environment["ANTHROPIC_MODEL"] = aliasModel
+            environment["ANTHROPIC_DEFAULT_OPUS_MODEL"] = aliasModel
+            environment["ANTHROPIC_DEFAULT_SONNET_MODEL"] = aliasModel
+            // The documented DeepSeek recipe keeps the background and subagent aliases on the
+            // plain id; only the main, opus and sonnet aliases carry the 1M marker.
+            environment["ANTHROPIC_DEFAULT_HAIKU_MODEL"] = backgroundModel
+            environment["CLAUDE_CODE_SUBAGENT_MODEL"] = backgroundModel
+            // `ANTHROPIC_SMALL_MODEL`, `ANTHROPIC_FAST_MODEL` and `CLAUDE_CODE_DISABLE_TOKEN_COUNTING`
+            // used to be set here. None of them exists in Claude Code's variable index, so they
+            // were silently ignored: token counting still ran and the background model was never
+            // redirected. The documented aliases above are what actually take effect.
+            if (ClaudeCodeLaunchPolicy.gatewayModelDiscoveryEnabled(
+                    profile,
+                    usesLocalGateway = !localGatewayUrl.isNullOrBlank(),
+                )
+            ) {
+                environment["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"] = "1"
+            }
+            if (ClaudeCodeLaunchPolicy.isDeepSeek(profile)) {
+                // Both come straight from DeepSeek's Claude Code recipe. Effort is read by the CLI
+                // from the environment (it takes precedence over --effort), and the compact window
+                // stops Claude Code from compacting at its Claude-shaped default long before the
+                // model's 1M window is reached.
+                environment["CLAUDE_CODE_EFFORT_LEVEL"] = ClaudeCodeLaunchPolicy.effortLevel(reasoningEffort)
+                environment["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] =
+                    ClaudeCodeLaunchPolicy.DEEPSEEK_AUTO_COMPACT_WINDOW.toString()
+            }
             if (!authToken.isNullOrBlank()) {
-                environment["ANTHROPIC_AUTH_TOKEN"] = authToken
-                if (profile.kind == com.mobileharness.code.model.ProviderKind.LLM_ROUTER) {
-                    environment["ANTHROPIC_API_KEY"] = ""
-                    environment["OPENROUTER_API_KEY"] = authToken
-                } else {
-                    environment["ANTHROPIC_API_KEY"] = authToken
+                when {
+                    // OpenRouter authenticates with its own key and must not receive ours twice.
+                    profile.kind == ProviderKind.LLM_ROUTER -> {
+                        environment["ANTHROPIC_AUTH_TOKEN"] = authToken
+                        environment["ANTHROPIC_API_KEY"] = ""
+                        environment["OPENROUTER_API_KEY"] = authToken
+                    }
+                    // The Anthropic API documents an API key as the `X-Api-Key` header. Setting
+                    // ANTHROPIC_AUTH_TOKEN as well would turn the credential into an
+                    // `Authorization: Bearer` token, which is the OAuth path, not the API-key one.
+                    protocol == ProviderProtocol.ANTHROPIC -> {
+                        environment["ANTHROPIC_API_KEY"] = authToken
+                    }
+                    // Anthropic-compatible gateways (DeepSeek, Kimi, OpenCode Go, Custom) accept
+                    // either header, so send both for maximum compatibility.
+                    else -> {
+                        environment["ANTHROPIC_AUTH_TOKEN"] = authToken
+                        environment["ANTHROPIC_API_KEY"] = authToken
+                    }
                 }
             }
         }

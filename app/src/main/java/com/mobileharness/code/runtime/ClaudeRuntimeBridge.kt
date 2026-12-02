@@ -59,6 +59,13 @@ internal object ProviderRuntimeErrorDetector {
     private const val USER_NOT_FOUND = "User not found. Check the API key and provider account."
 
     /**
+     * The CLI reports this when it never received a credential at all. It is a different fault from
+     * a rejected key, and reporting it as "rejected" sends the user looking for a problem with a
+     * key that the provider was never asked about.
+     */
+    private const val MISSING_KEY = "No API key reached Claude Code. Re-save it from Agent → AI provider."
+
+    /**
      * Only genuine authentication failures are fatal. A rate limit (429), quota exhaustion or an
      * "expired" window is a transient condition that Claude Code already retries on its own; it
      * must never be reported as a rejected key. Treating it as fatal was the bug behind "the key
@@ -115,6 +122,10 @@ internal object ProviderRuntimeErrorDetector {
         val combined = text.lowercase()
         return when {
             "user not found" in combined -> USER_NOT_FOUND
+            // "API key is not set" is a missing credential, not a rejected one. Checked first
+            // because the phrase also contains "api key".
+            "api key" in combined &&
+                ("is not set" in combined || "not set" in combined || "no api key" in combined) -> MISSING_KEY
             "authentication_failed" in combined ||
                 "authentication failed" in combined ||
                 "invalid api key" in combined ||
@@ -315,6 +326,13 @@ class ClaudeRuntimeBridge(
                 customHeaders = customHeadersFor(provider),
                 // OpenCode Go requires its session header on every inference call.
                 sessionSeed = projectId,
+                // Claude Code reads the saving effort level from the environment; the CLI flag
+                // set does not expose an equivalent, so it has to travel here.
+                reasoningEffort = if (ClaudeCodeLaunchPolicy.isDeepSeek(provider)) {
+                    AppPreferences(context).deepSeekReasoningEffort
+                } else {
+                    ""
+                },
             )
             DebugLog.d("ClaudeBridge", "Provider: ${provider.kind}, Model: ${provider.model}, BaseUrl: ${provider.baseUrl}")
             DebugLog.d("ClaudeBridge", "Launch environment keys: ${launch.environment.keys}")
@@ -374,9 +392,25 @@ class ClaudeRuntimeBridge(
                 val nativeProcess = process as? NativeSpawnProcess
                     ?: error("Unsupported Android runtime process")
                 var outputOffset = 0L
+                // Watchdog bookkeeping. A turn that is still streaming keeps refreshing this, so a
+                // genuinely slow answer is never cut off; only a completely silent process is.
+                var lastOutputAt = android.os.SystemClock.elapsedRealtime()
+                val watchdogModel = launch.environment["ANTHROPIC_MODEL"] ?: provider.model
                 while (process.isAlive || nativeProcess.outputFile.length() > outputOffset) {
                     val available = nativeProcess.outputFile.length() - outputOffset
                     if (available <= 0) {
+                        if (ClaudeCodeLaunchPolicy.hasStalled(
+                                lastOutputAt,
+                                android.os.SystemClock.elapsedRealtime(),
+                            )
+                        ) {
+                            // Without this the bridge waited forever: the CLI stays alive while it
+                            // retries a provider that never answers, the UI shows a running task
+                            // and the user never learns that nothing is coming.
+                            DebugLog.e("ClaudeBridge", "Provider stalled with no output for the watchdog window")
+                            runCatching { process.destroyForcibly() }
+                            throw ProviderSessionException(ClaudeCodeLaunchPolicy.stallMessage(watchdogModel))
+                        }
                         delay(50)
                         continue
                     }
@@ -387,6 +421,7 @@ class ClaudeRuntimeBridge(
                     }
                     if (count > 0) {
                         outputOffset += count
+                        lastOutputAt = android.os.SystemClock.elapsedRealtime()
                         pendingOutput.append(bytes.decodeToString(0, count))
                         var newline = pendingOutput.indexOf("\n")
                         while (newline >= 0) {
@@ -438,7 +473,7 @@ class ClaudeRuntimeBridge(
                     )
                 } else {
                     if (userStopRequested) throw ProviderSessionException("Stopped by user")
-                    error(lastDiagnostic.ifBlank { "Claude Code stopped with exit code $exit" })
+                    error(ClaudeCodeLaunchPolicy.exitMessage(exit, lastDiagnostic))
                 }
             }
         }.onFailure { error ->
@@ -481,6 +516,11 @@ class ClaudeRuntimeBridge(
             provider,
             authToken = secret,
             customHeaders = customHeadersFor(provider),
+            reasoningEffort = if (ClaudeCodeLaunchPolicy.isDeepSeek(provider)) {
+                AppPreferences(context).deepSeekReasoningEffort
+            } else {
+                ""
+            },
         )
         val command = listOf(
             launch.executable,
