@@ -90,6 +90,9 @@
     <string name="provider_custom_headers">कस्टम HTTP हेडर</string>
     <string name="provider_custom_headers_help">वैकल्पिक। प्रति पंक्ति एक Name: value, केवल इसी बेस यूआरएल पर भेजा जाता है।</string>
     <string name="provider_custom_headers_invalid">फ़ॉर्मैट जाँचें: Name: value, कोई दोहरा नाम नहीं, केवल प्रिंटेबल ASCII।</string>
+    <string name="provider_deepseek_effort">DeepSeek सोच प्रयास</string>
+    <string name="provider_deepseek_effort_help">केवल DeepSeek को भेजा जाता है। अधिक प्रयास का अर्थ गहरी सोच और धीमा, महँगा उत्तर है।</string>
+    <string name="provider_deepseek_effort_default">डिफ़ॉल्ट</string>
     <string name="provider_model_id">मॉडल आईडी</string>
     <string name="provider_api_keys">एपीआई कुंजियाँ</string>
     <string name="provider_add_key">कुंजी जोड़ें</string>

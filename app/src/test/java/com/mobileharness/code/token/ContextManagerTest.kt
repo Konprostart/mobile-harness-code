@@ -14,10 +14,14 @@ class ContextManagerTest {
     fun catalogResolvesKnownReferenceWindows() {
         assertEquals(128_000L, ContextWindowCatalog.reference("openai", "gpt-4o"))
         assertEquals(200_000L, ContextWindowCatalog.reference("anthropic", "claude-sonnet-4-5"))
-        assertEquals(128_000L, ContextWindowCatalog.reference("deepseek", "deepseek-chat"))
-        assertEquals(128_000L, ContextWindowCatalog.reference("deepseek", "deepseek-reasoner"))
-        assertEquals(1_000_000L, ContextWindowCatalog.reference("deepseek", "deepseek-v4-flash"))
-        assertEquals(1_000_000L, ContextWindowCatalog.reference("deepseek", "deepseek-v4-pro"))
+        // DeepSeek documents a 1 048 576-token window for both current models.
+        assertEquals(1_048_576L, ContextWindowCatalog.reference("deepseek", "deepseek-flash"))
+        assertEquals(1_048_576L, ContextWindowCatalog.reference("deepseek", "deepseek-v4-pro"))
+        // The legacy alias keeps the same window as the model it is routed to.
+        assertEquals(1_048_576L, ContextWindowCatalog.reference("deepseek", "deepseek-v4-flash"))
+        // Discontinued ids no longer answer, so no window is claimed for them.
+        assertNull(ContextWindowCatalog.reference("deepseek", "deepseek-chat"))
+        assertNull(ContextWindowCatalog.reference("deepseek", "deepseek-reasoner"))
     }
 
     @Test

@@ -28,10 +28,15 @@ object ModelPresets {
         ModelPreset("claude-3-5-haiku-latest", "Claude 3.5 Haiku · fast", setOf(ProviderKind.ANTHROPIC, ProviderKind.CUSTOM)),
 
         // ── DeepSeek (Anthropic-compatible gateway) ───────────────────────────────────
-        ModelPreset("deepseek-v4-pro", "DeepSeek V4 Pro", setOf(ProviderKind.DEEPSEEK, ProviderKind.CUSTOM, ProviderKind.NVIDIA_NIM)),
-        ModelPreset("deepseek-v4-flash", "DeepSeek V4 Flash · fast", setOf(ProviderKind.DEEPSEEK, ProviderKind.CUSTOM)),
-        ModelPreset("deepseek-chat", "DeepSeek-V3 (chat)", setOf(ProviderKind.DEEPSEEK, ProviderKind.KIMI, ProviderKind.CUSTOM, ProviderKind.NVIDIA_NIM)),
-        ModelPreset("deepseek-reasoner", "DeepSeek-R1 (reasoner)", setOf(ProviderKind.DEEPSEEK, ProviderKind.KIMI, ProviderKind.CUSTOM, ProviderKind.NVIDIA_NIM)),
+        // Only the two currently documented models are offered for the official DeepSeek
+        // provider. `deepseek-chat` and `deepseek-reasoner` were discontinued on 2026-07-24 and
+        // `deepseek-v4-flash` is a legacy alias of `deepseek-flash`, so none of them is a valid
+        // choice there. Other providers (Kimi, custom gateways, NVIDIA NIM, OpenCode Zen) still
+        // serve those ids, so the presets stay — just without ProviderKind.DEEPSEEK.
+        ModelPreset(DeepSeekProvider.FLASH_MODEL, "DeepSeek V4.1 Flash · vision · fast", setOf(ProviderKind.DEEPSEEK, ProviderKind.CUSTOM)),
+        ModelPreset(DeepSeekProvider.PRO_MODEL, "DeepSeek V4 Pro", setOf(ProviderKind.DEEPSEEK, ProviderKind.CUSTOM, ProviderKind.NVIDIA_NIM)),
+        ModelPreset("deepseek-chat", "DeepSeek-V3 (chat)", setOf(ProviderKind.KIMI, ProviderKind.CUSTOM, ProviderKind.NVIDIA_NIM)),
+        ModelPreset("deepseek-reasoner", "DeepSeek-R1 (reasoner)", setOf(ProviderKind.KIMI, ProviderKind.CUSTOM, ProviderKind.NVIDIA_NIM)),
 
         // ── Kimi / Moonshot (Anthropic-compatible) ────────────────────────────────────
         ModelPreset("kimi-k2.6", "Kimi K2.6", setOf(ProviderKind.KIMI, ProviderKind.CUSTOM)),

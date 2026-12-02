@@ -54,14 +54,15 @@ object ContextWindowCatalog {
         "anthropic/claude-sonnet-4-6" to 200_000L,
         "anthropic/claude-opus-4-6" to 200_000L,
         "anthropic/claude-haiku-4-6" to 200_000L,
-        // DeepSeek official models. Documented windows: V4 (deepseek-v4-pro /
-        // deepseek-v4-flash) ships a 1M context as the default across official
-        // services; the V3.1 deepseek-chat / deepseek-reasoner endpoints run a
-        // 128K window and are retired in favour of the V4 names.
-        "deepseek/deepseek-chat" to 128_000L,
-        "deepseek/deepseek-reasoner" to 128_000L,
-        "deepseek/deepseek-v4-pro" to 1_000_000L,
-        "deepseek/deepseek-v4-flash" to 1_000_000L,
+        // DeepSeek official models. The documented window for both current models
+        // (deepseek-flash = DeepSeek-V4.1-Flash, deepseek-v4-pro = DeepSeek-V4-Pro) is
+        // 1 048 576 tokens with a 393 216-token output ceiling. `deepseek-v4-flash` is only
+        // the legacy alias of `deepseek-flash`, so it keeps the same window. The discontinued
+        // deepseek-chat / deepseek-reasoner names are gone: they no longer answer on the
+        // official API, and inventing a window for them would be misleading.
+        "deepseek/deepseek-flash" to 1_048_576L,
+        "deepseek/deepseek-v4-pro" to 1_048_576L,
+        "deepseek/deepseek-v4-flash" to 1_048_576L,
     )
 
     fun key(providerId: String, model: String): String {

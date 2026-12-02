@@ -28,8 +28,14 @@ class ModelPresetsTest {
         assertTrue(router.all { it.id.contains("/") })
 
         val deepseek = ModelPresets.forKind(ProviderKind.DEEPSEEK)
-        assertTrue(deepseek.any { it.id == "deepseek-reasoner" })
-        assertTrue(deepseek.any { it.id == "deepseek-chat" })
+        // Only the two models the official API still serves. `deepseek-chat` and
+        // `deepseek-reasoner` were discontinued on 2026-07-24; offering them would put a
+        // guaranteed 400 in front of the user.
+        assertTrue(deepseek.any { it.id == DeepSeekProvider.FLASH_MODEL })
+        assertTrue(deepseek.any { it.id == DeepSeekProvider.PRO_MODEL })
+        assertTrue(deepseek.none { it.id == "deepseek-chat" })
+        assertTrue(deepseek.none { it.id == "deepseek-reasoner" })
+        assertTrue(deepseek.none { it.id == "deepseek-v4-flash" })
     }
 
     @Test

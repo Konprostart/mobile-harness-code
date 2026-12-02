@@ -98,6 +98,16 @@ class AppPreferences(private val context: Context) {
         set(value) { preferences.edit().putString("agent_antigravity_effort", value).apply() }
 
     /**
+     * DeepSeek thinking effort: `low`, `high`, `max`, or an empty string for "let DeepSeek decide"
+     * (its documented default is `high`, so the empty value behaves like `high` without claiming
+     * the user picked it). Not a credential — it only shapes how much the model reasons — so it is
+     * a plain preference rather than vault material.
+     */
+    var deepSeekReasoningEffort: String
+        get() = preferences.getString("agent_deepseek_effort", "") ?: ""
+        set(value) { preferences.edit().putString("agent_deepseek_effort", value).apply() }
+
+    /**
      * Models the signed-in account offered on the last `agy models` run, in agy's order.
      * Cached so the picker is populated immediately after a restart, and cleared whenever
      * the account or the installed CLI changes, because either can change the list.

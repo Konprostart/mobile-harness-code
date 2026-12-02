@@ -90,6 +90,9 @@
     <string name="provider_custom_headers">Προσαρμοσμένες κεφαλίδες HTTP</string>
     <string name="provider_custom_headers_help">Προαιρετικό. Μία γραμμή Name: value ανά κεφαλίδα, αποστέλλεται μόνο σε αυτό το βασικό URL.</string>
     <string name="provider_custom_headers_invalid">Ελέγξτε τη μορφή: Name: value, χωρίς διπλότυπα ονόματα, μόνο εκτυπώσιμο ASCII.</string>
+    <string name="provider_deepseek_effort">Προσπάθεια σκέψης DeepSeek</string>
+    <string name="provider_deepseek_effort_help">Αποστέλλεται μόνο στο DeepSeek. Μεγαλύτερη προσπάθεια σημαίνει βαθύτερη σκέψη και πιο αργή, ακριβότερη απάντηση.</string>
+    <string name="provider_deepseek_effort_default">Προεπιλογή</string>
     <string name="provider_model_id">ID μοντέλου</string>
     <string name="provider_api_keys">Κλειδιά API</string>
     <string name="provider_add_key">Προσθήκη κλειδιού</string>

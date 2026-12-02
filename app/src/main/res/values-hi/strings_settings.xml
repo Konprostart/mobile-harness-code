@@ -35,6 +35,7 @@
     <string name="st_downloading">डाउनलोड हो रहा है…</string>
     <string name="st_effort_high">उच्च</string>
     <string name="st_effort_high_caption">अधिकतम तर्क गहराई</string>
+    <string name="st_effort_max">अधिकतम</string>
     <string name="st_effort_low">कम</string>
     <string name="st_effort_low_caption">तेज़ प्रतिक्रिया · हल्का तर्क</string>
     <string name="st_effort_medium">मध्यम</string>

@@ -35,6 +35,7 @@
     <string name="st_downloading">Загрузка…</string>
     <string name="st_effort_high">Высокий</string>
     <string name="st_effort_high_caption">Максимальная глубина рассуждений</string>
+    <string name="st_effort_max">Максимум</string>
     <string name="st_effort_low">Низкий</string>
     <string name="st_effort_low_caption">Быстрый ответ · лёгкие рассуждения</string>
     <string name="st_effort_medium">Средний</string>

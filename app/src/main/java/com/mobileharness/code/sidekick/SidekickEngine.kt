@@ -15,6 +15,7 @@ import com.mobileharness.code.mcp.McpToolLog
 import com.mobileharness.code.mcp.McpToolLogEntry
 import com.mobileharness.code.mcp.McpToolRegistry
 import com.mobileharness.code.mcp.McpToolStage
+import com.mobileharness.code.model.DeepSeekProvider
 import com.mobileharness.code.model.ProviderKind
 import com.mobileharness.code.model.ProviderProfile
 import com.mobileharness.code.model.AiProviderCatalog
@@ -460,6 +461,13 @@ class SidekickEngine(
             // Prompt caching applies to the Anthropic-family primary provider only; the local and
             // OpenAI-compatible routes ignore the flag inside the client.
             val routeCache = cacheEnabled && route.id == "primary"
+            // DeepSeek thinking effort applies to the user's own DeepSeek provider only. Fallback
+            // and local routes belong to other providers, so they must never receive it.
+            val routeEffort = if (route.id == "primary" && profile.kind == ProviderKind.DEEPSEEK) {
+                DeepSeekProvider.normalizeEffort(preferences.deepSeekReasoningEffort)
+            } else {
+                null
+            }
             when (val result = client.complete(
                 baseUrl = target.baseUrl,
                 model = route.model,
@@ -471,6 +479,7 @@ class SidekickEngine(
                 images = images.map { CompletionImage(it.mimeType, it.base64) },
                 authType = authType,
                 cacheEnabled = routeCache,
+                reasoningEffort = routeEffort,
             )) {
                 is ChatCompletion.Success -> {
                     finalUsage = result.usage

@@ -100,6 +100,7 @@ import com.mobileharness.code.R
 import com.mobileharness.code.data.ApiKeyInfo
 import com.mobileharness.code.model.AgentKind
 import com.mobileharness.code.model.DSH_PROTOCOL_PROVIDERS
+import com.mobileharness.code.model.DeepSeekProvider
 import com.mobileharness.code.model.ProviderKind
 import com.mobileharness.code.model.ProviderProfile
 import com.mobileharness.code.model.agentAcceptsCustomHeaders
@@ -180,6 +181,9 @@ fun AgentScreen(
     onSaveProvider: (ProviderProfile, String) -> Unit,
     onSaveClaudeCustomHeaders: (String, String, String) -> Unit = { _, _, _ -> },
     getClaudeCustomHeaders: (String, String) -> String = { _, _ -> "" },
+    /** Current DeepSeek thinking effort; empty means "DeepSeek's own default". */
+    getDeepSeekEffort: () -> String = { "" },
+    onSetDeepSeekEffort: (String) -> Unit = {},
     onDiscoverModels: suspend (ProviderProfile, String) -> ModelDiscoveryResult,
     onValidateProvider: suspend (ProviderProfile, String, List<DiscoveredModel>) -> ConnectionValidation,
     onPing: () -> Unit,
@@ -231,6 +235,9 @@ fun AgentScreen(
             },
         )
     }
+    // DeepSeek thinking effort is a plain preference (never secret material), so it is re-read
+    // whenever the provider changes instead of being duplicated into the saved-state Bundle.
+    var deepSeekEffort by remember(selectedKind) { mutableStateOf(getDeepSeekEffort()) }
     var openRouterProviderOrder by rememberSaveable(state.provider.openRouterProviderOrder) {
         mutableStateOf(state.provider.openRouterProviderOrder)
     }
@@ -1105,6 +1112,7 @@ fun AgentScreen(
                         openRouterAllowFallbacks = openRouterAllowFallbacks,
                         apiKey = apiKey,
                         customHeaders = customHeaders,
+                        deepSeekEffort = deepSeekEffort,
                         models = models,
                         isDiscovering = isDiscovering,
                         isValidating = isValidating,
@@ -1168,6 +1176,12 @@ fun AgentScreen(
                             customHeaders = value
                             val effective = if (selectedKind.fixedBaseUrl) selectedKind.defaultBaseUrl else baseUrl.trim()
                             onSaveClaudeCustomHeaders(selectedProviderId, effective, value)
+                            status = null
+                            statusProviderMessage = null
+                        },
+                        onDeepSeekEffort = { effort ->
+                            deepSeekEffort = effort
+                            onSetDeepSeekEffort(effort)
                             status = null
                             statusProviderMessage = null
                         },
@@ -1663,6 +1677,50 @@ private fun CustomHeadersField(value: String, onValueChange: (String) -> Unit) {
     )
 }
 
+/**
+ * DeepSeek thinking effort. The values are DeepSeek's own documented levels (`low`, `high`, `max`
+ * — `medium` is not one of them), and "Default" leaves the field out of the request so DeepSeek
+ * applies its own `high`. Only DeepSeek renders this; the control is never shown for a provider
+ * whose endpoint would ignore or reject `output_config`.
+ */
+@Composable
+private fun DeepSeekEffortField(value: String, onValueChange: (String) -> Unit) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            stringResource(R.string.provider_deepseek_effort),
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+        )
+        Text(
+            stringResource(R.string.provider_deepseek_effort_help),
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            (listOf("") + DeepSeekProvider.EFFORTS).forEach { effort ->
+                val selected = value == effort
+                val label = when (effort) {
+                    "" -> stringResource(R.string.provider_deepseek_effort_default)
+                    "low" -> stringResource(R.string.st_effort_low)
+                    "high" -> stringResource(R.string.st_effort_high)
+                    else -> stringResource(R.string.st_effort_max)
+                }
+                OutlinedButton(
+                    onClick = { onValueChange(effort) },
+                    modifier = Modifier.weight(1f),
+                    border = BorderStroke(
+                        if (selected) 2.dp else 1.dp,
+                        if (selected) PocketOrange else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
+                    ),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                ) {
+                    Text(label, fontSize = 12.sp, maxLines = 1, color = if (selected) PocketOrange else Color.Unspecified)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun AgentProviderCard(
     onTest: () -> Unit = {},
@@ -1694,6 +1752,9 @@ private fun AgentProviderCard(
     onOpenRouterProviderOrder: (String) -> Unit,
     onOpenRouterAllowFallbacks: (Boolean) -> Unit,
     onCustomHeaders: (String) -> Unit = {},
+    /** Current DeepSeek thinking effort; only rendered for the DeepSeek provider. */
+    deepSeekEffort: String = "",
+    onDeepSeekEffort: (String) -> Unit = {},
     onNewKeyName: (String) -> Unit,
     onNewApiKey: (String) -> Unit,
     onToggleNewKey: () -> Unit,
@@ -1843,6 +1904,9 @@ private fun AgentProviderCard(
                         )
                         if (agentAcceptsCustomHeaders(state.agentKind, selectedKind)) {
                             CustomHeadersField(customHeaders, onCustomHeaders)
+                        }
+                        if (selectedKind == ProviderKind.DEEPSEEK) {
+                            DeepSeekEffortField(deepSeekEffort, onDeepSeekEffort)
                         }
                         if (selectedKind == ProviderKind.LLM_ROUTER) {
                             OutlinedTextField(
@@ -2348,8 +2412,23 @@ private fun AgentSelectionDot(selected: Boolean) {
 
 /** Provides popular default models for providers when discovery hasn't been run or is unavailable. */
 private fun defaultModelsForProvider(kind: ProviderKind, context: android.content.Context): List<DiscoveredModel> = when (kind) {
+    // The two models DeepSeek documents. They also carry the documented window/output/vision
+    // metadata so the picker shows real numbers before the first discovery round-trip.
     ProviderKind.DEEPSEEK -> listOf(
-        DiscoveredModel("deepseek-v4-flash", "DeepSeek-V4 Flash"),
+        DiscoveredModel(
+            DeepSeekProvider.FLASH_MODEL,
+            DeepSeekProvider.FLASH_LABEL,
+            contextWindow = DeepSeekProvider.CONTEXT_WINDOW,
+            maxOutputTokens = DeepSeekProvider.MAX_OUTPUT_TOKENS,
+            supportsVision = true,
+        ),
+        DiscoveredModel(
+            DeepSeekProvider.PRO_MODEL,
+            DeepSeekProvider.PRO_LABEL,
+            contextWindow = DeepSeekProvider.CONTEXT_WINDOW,
+            maxOutputTokens = DeepSeekProvider.MAX_OUTPUT_TOKENS,
+            supportsVision = false,
+        ),
     )
     ProviderKind.OPENCODE_ZEN -> listOf(
         DiscoveredModel(ProviderKind.OPENCODE_ZEN.defaultModel, context.getString(R.string.md_model_opencode_default)),

@@ -35,6 +35,7 @@
     <string name="st_downloading">Downloading…</string>
     <string name="st_effort_high">High</string>
     <string name="st_effort_high_caption">Maximum reasoning depth</string>
+    <string name="st_effort_max">Max</string>
     <string name="st_effort_low">Low</string>
     <string name="st_effort_low_caption">Fast response · light reasoning</string>
     <string name="st_effort_medium">Medium</string>

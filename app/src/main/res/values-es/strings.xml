@@ -90,6 +90,9 @@
     <string name="provider_custom_headers">Encabezados HTTP personalizados</string>
     <string name="provider_custom_headers_help">Opcional. Una línea Nombre: valor por encabezado, se envía solo a esta URL base.</string>
     <string name="provider_custom_headers_invalid">Revisa el formato: Nombre: valor, sin nombres duplicados y solo ASCII imprimible.</string>
+    <string name="provider_deepseek_effort">Esfuerzo de razonamiento de DeepSeek</string>
+    <string name="provider_deepseek_effort_help">Se envía solo a DeepSeek. Más esfuerzo significa razonamiento más profundo y una respuesta más lenta y costosa.</string>
+    <string name="provider_deepseek_effort_default">Predeterminado</string>
     <string name="provider_model_id">ID del modelo</string>
     <string name="provider_api_keys">Claves de API</string>
     <string name="provider_add_key">Añadir clave</string>

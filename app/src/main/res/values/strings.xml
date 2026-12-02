@@ -90,6 +90,9 @@
     <string name="provider_custom_headers">Custom HTTP headers</string>
     <string name="provider_custom_headers_help">Optional. One Name: value per line, sent only to this Base URL.</string>
     <string name="provider_custom_headers_invalid">Check the format: Name: value, no duplicate names, printable ASCII only.</string>
+    <string name="provider_deepseek_effort">DeepSeek thinking effort</string>
+    <string name="provider_deepseek_effort_help">Only sent to DeepSeek. Higher effort means deeper reasoning and a slower, more expensive answer.</string>
+    <string name="provider_deepseek_effort_default">Default</string>
     <string name="provider_model_id">Model ID</string>
     <string name="provider_api_keys">API keys</string>
     <string name="provider_add_key">Add key</string>

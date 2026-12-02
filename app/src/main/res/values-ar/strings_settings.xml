@@ -35,6 +35,7 @@
     <string name="st_downloading">جارٍ التنزيل…</string>
     <string name="st_effort_high">عالٍ</string>
     <string name="st_effort_high_caption">أقصى عمق للاستدلال</string>
+    <string name="st_effort_max">الأقصى</string>
     <string name="st_effort_low">منخفض</string>
     <string name="st_effort_low_caption">استجابة سريعة · استدلال خفيف</string>
     <string name="st_effort_medium">متوسط</string>

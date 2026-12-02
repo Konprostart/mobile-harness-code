@@ -90,6 +90,9 @@
     <string name="provider_custom_headers">Свои заголовки HTTP</string>
     <string name="provider_custom_headers_help">Необязательно. По одной строке «Имя: значение»; отправляются только на этот базовый URL.</string>
     <string name="provider_custom_headers_invalid">Проверьте формат: «Имя: значение», без повторяющихся имён, только печатный ASCII.</string>
+    <string name="provider_deepseek_effort">Глубина рассуждений DeepSeek</string>
+    <string name="provider_deepseek_effort_help">Отправляется только в DeepSeek. Больше усилий — глубже рассуждение и медленнее, дороже ответ.</string>
+    <string name="provider_deepseek_effort_default">По умолчанию</string>
     <string name="provider_model_id">ID модели</string>
     <string name="provider_api_keys">Ключи API</string>
     <string name="provider_add_key">Добавить ключ</string>

@@ -37,8 +37,14 @@ object TokenPricingCatalog {
         // Anthropic Claude family (USD per 1M). Cached read/write priced separately.
         "anthropic/claude-sonnet-4-5" to ModelPricing(inputPerMillion = 3.00, outputPerMillion = 15.00, cachedReadPerMillion = 0.30, cacheWritePerMillion = 3.75, reference = true),
         "anthropic/claude-haiku-4-6" to ModelPricing(inputPerMillion = 0.80, outputPerMillion = 4.00, cachedReadPerMillion = 0.08, cacheWritePerMillion = 1.00, reference = true),
-        // DeepSeek (USD per 1M, input cache-miss / output). Reference only.
-        "deepseek/deepseek-chat" to ModelPricing(inputPerMillion = 0.27, outputPerMillion = 1.10, reference = true),
+        // DeepSeek official models (USD per 1M tokens). DeepSeek bills two tiers: the listed
+        // figures are the **off-peak** price; peak hours (01:00-04:00 and 06:00-10:00 UTC,
+        // Monday-Friday) are exactly double. Only one number can live here, so the cheaper
+        // off-peak figure is used — a cost shown in the app is therefore never an under-estimate
+        // of the baseline tier and the user can override any value in the Token & Cost Manager.
+        // Cached input is priced per model (0.003 / 0.022 off-peak).
+        "deepseek/deepseek-flash" to ModelPricing(inputPerMillion = 0.15, outputPerMillion = 0.60, cachedReadPerMillion = 0.003, reference = true),
+        "deepseek/deepseek-v4-pro" to ModelPricing(inputPerMillion = 0.66, outputPerMillion = 1.98, cachedReadPerMillion = 0.022, reference = true),
     )
 
     /** Normalized lookup key: providerId/model, lowercase. */

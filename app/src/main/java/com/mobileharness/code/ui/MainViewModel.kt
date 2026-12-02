@@ -45,6 +45,7 @@ import com.mobileharness.code.model.ChangeItem
 import com.mobileharness.code.model.ChatMessage
 import com.mobileharness.code.model.ChatAttachment
 import com.mobileharness.code.model.DevStack
+import com.mobileharness.code.model.DeepSeekProvider
 import com.mobileharness.code.model.Project
 import com.mobileharness.code.model.ProjectKind
 import com.mobileharness.code.model.ProjectType
@@ -7013,6 +7014,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         preferences.claudeCustomHeaders(providerId, baseUrl)
 
     /**
+     * Current DeepSeek thinking effort: `low`, `high`, `max`, or empty for DeepSeek's own default.
+     * An unrecognized stored value is reported as empty rather than echoed back to the UI.
+     */
+    fun deepSeekReasoningEffort(): String =
+        DeepSeekProvider.normalizeEffort(preferences.deepSeekReasoningEffort).orEmpty()
+
+    /**
+     * Stores the DeepSeek thinking effort. Only the documented levels (and the empty "default")
+     * are accepted; anything else is ignored so a hand-edited preference cannot inject a value
+     * DeepSeek would reject on every request.
+     */
+    fun setDeepSeekReasoningEffort(effort: String) {
+        val normalized = if (effort.isBlank()) "" else DeepSeekProvider.normalizeEffort(effort) ?: return
+        preferences.deepSeekReasoningEffort = normalized
+    }
+
+    /**
+     * Effort to attach to an app-side request for [profile], or null when the provider is not
+     * DeepSeek. Kept next to [customHeadersFor] so every request path resolves it the same way.
+     */
+    private fun deepSeekEffortFor(profile: ProviderProfile): String? =
+        if (profile.kind == ProviderKind.DEEPSEEK) DeepSeekProvider.normalizeEffort(preferences.deepSeekReasoningEffort) else null
+
+    /**
      * Headers to attach to a request for [profile], resolved from the encrypted store.
      *
      * The store holds the base-URL binding, so a profile whose URL has since changed resolves to
@@ -7611,6 +7636,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             profile.openRouterAllowFallbacks,
             authType = AiProviderCatalog.authTypeFor(profile.providerId),
             customHeaders = customHeadersFor(profile, _state.value.agentKind),
+            reasoningEffort = deepSeekEffortFor(profile),
         )
     }
 
@@ -7648,6 +7674,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 profile.openRouterProviderOrder,
                 profile.openRouterAllowFallbacks,
                 authType = AiProviderCatalog.authTypeFor(profile.providerId),
+                reasoningEffort = deepSeekEffortFor(profile),
             )
             when (result) {
                 is ConnectionValidation.Success -> _state.update {

@@ -1,6 +1,7 @@
 package com.mobileharness.code.runtime
 
 import com.mobileharness.code.model.AgentKind
+import com.mobileharness.code.model.DeepSeekProvider
 import com.mobileharness.code.model.ProviderKind
 import com.mobileharness.code.model.ProviderProfile
 import com.mobileharness.code.model.providersForAgent
@@ -49,9 +50,8 @@ object ProviderRotation {
         val primaryCandidate = ProviderRotationCandidate(primary.kind, primary.model)
         val alternatives = when (agent) {
             AgentKind.DEEPSEEK_HARNESS -> listOf(
-                ProviderRotationCandidate(ProviderKind.DEEPSEEK, "deepseek-v4-flash"),
-                ProviderRotationCandidate(ProviderKind.DEEPSEEK, "deepseek-v4-pro"),
-                ProviderRotationCandidate(ProviderKind.DEEPSEEK, "deepseek-reasoner"),
+                ProviderRotationCandidate(ProviderKind.DEEPSEEK, DeepSeekProvider.FLASH_MODEL),
+                ProviderRotationCandidate(ProviderKind.DEEPSEEK, DeepSeekProvider.PRO_MODEL),
                 ProviderRotationCandidate(ProviderKind.ANTHROPIC, "claude-sonnet-4-6"),
                 ProviderRotationCandidate(ProviderKind.ANTHROPIC, "claude-haiku-4-6"),
                 ProviderRotationCandidate(ProviderKind.LLM_ROUTER, "anthropic/claude-sonnet-4.6"),
@@ -60,8 +60,8 @@ object ProviderRotation {
                 ProviderRotationCandidate(ProviderKind.ANTHROPIC, "claude-sonnet-4-6"),
                 ProviderRotationCandidate(ProviderKind.ANTHROPIC, "claude-haiku-4-6"),
                 ProviderRotationCandidate(ProviderKind.ANTHROPIC, "claude-opus-4-6"),
-                ProviderRotationCandidate(ProviderKind.DEEPSEEK, "deepseek-v4-flash"),
-                ProviderRotationCandidate(ProviderKind.DEEPSEEK, "deepseek-v4-pro"),
+                ProviderRotationCandidate(ProviderKind.DEEPSEEK, DeepSeekProvider.FLASH_MODEL),
+                ProviderRotationCandidate(ProviderKind.DEEPSEEK, DeepSeekProvider.PRO_MODEL),
                 ProviderRotationCandidate(ProviderKind.LLM_ROUTER, "anthropic/claude-sonnet-4.6"),
             )
             else -> emptyList()

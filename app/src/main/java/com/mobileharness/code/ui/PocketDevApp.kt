@@ -2635,6 +2635,8 @@ private fun RootScreenHost(
                     },
                     onSaveClaudeCustomHeaders = viewModel::saveClaudeCustomHeaders,
                     getClaudeCustomHeaders = viewModel::getClaudeCustomHeaders,
+                    getDeepSeekEffort = viewModel::deepSeekReasoningEffort,
+                    onSetDeepSeekEffort = viewModel::setDeepSeekReasoningEffort,
                     onDiscoverModels = viewModel::discoverModels,
                     onValidateProvider = viewModel::validateProvider,
                     onPing = viewModel::pingApi,

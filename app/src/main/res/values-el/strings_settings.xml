@@ -35,6 +35,7 @@
     <string name="st_downloading">Λήψη…</string>
     <string name="st_effort_high">Υψηλή</string>
     <string name="st_effort_high_caption">Μέγιστο βάθος συλλογισμού</string>
+    <string name="st_effort_max">Μέγιστη</string>
     <string name="st_effort_low">Χαμηλή</string>
     <string name="st_effort_low_caption">Γρήγορη απόκριση · ελαφρύς συλλογισμός</string>
     <string name="st_effort_medium">Μέτρια</string>

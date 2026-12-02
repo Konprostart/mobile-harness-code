@@ -17,11 +17,16 @@ object ModelDiscoveryCodec {
     fun toJson(cached: CachedModels): String {
         val array = JSONArray()
         cached.models.forEach { model ->
+            // Optional metadata is only written when the provider published it, so an older cache
+            // entry and a newer one stay distinguishable instead of recording a made-up 0/null.
             array.put(
                 JSONObject()
                     .put("id", model.id)
                     .put("name", model.displayName)
-                    .put("free", model.isFree),
+                    .put("free", model.isFree)
+                    .put("contextWindow", model.contextWindow ?: JSONObject.NULL)
+                    .put("maxOutputTokens", model.maxOutputTokens ?: JSONObject.NULL)
+                    .put("supportsVision", model.supportsVision ?: JSONObject.NULL),
             )
         }
         return JSONObject()
@@ -39,7 +44,16 @@ object ModelDiscoveryCodec {
                 val item = array.optJSONObject(index) ?: continue
                 val id = item.optString("id")
                 if (id.isNotBlank()) {
-                    add(DiscoveredModel(id, item.optString("name").ifBlank { id }, item.optBoolean("free")))
+                    add(
+                        DiscoveredModel(
+                            id = id,
+                            displayName = item.optString("name").ifBlank { id },
+                            isFree = item.optBoolean("free"),
+                            contextWindow = item.positiveLong("contextWindow"),
+                            maxOutputTokens = item.positiveLong("maxOutputTokens"),
+                            supportsVision = item.nullableBoolean("supportsVision"),
+                        ),
+                    )
                 }
             }
         }
@@ -49,6 +63,16 @@ object ModelDiscoveryCodec {
             checkedAtMillis = root.optLong("checkedAtMillis", 0L),
         )
     }.getOrNull()
+
+    private fun JSONObject.positiveLong(field: String): Long? {
+        if (!has(field) || opt(field) == JSONObject.NULL) return null
+        return optLong(field, 0L).takeIf { it > 0L }
+    }
+
+    private fun JSONObject.nullableBoolean(field: String): Boolean? {
+        if (!has(field) || opt(field) == JSONObject.NULL) return null
+        return optBoolean(field)
+    }
 }
 
 /**

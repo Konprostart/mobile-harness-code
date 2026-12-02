@@ -122,9 +122,9 @@ object AiProviderCatalog {
         AiProvider(
             id = "deepseek", name = "DeepSeek", category = AiProviderCategory.OFFICIAL,
             baseUrl = "https://api.deepseek.com/v1", wireProtocol = AiWireProtocol.OPENAI_CHAT,
-            defaultModel = "deepseek-chat", authType = AiAuthType.API_KEY,
+            defaultModel = DeepSeekProvider.FLASH_MODEL, authType = AiAuthType.API_KEY,
             apiFormats = setOf(AiWireProtocol.OPENAI_CHAT, AiWireProtocol.ANTHROPIC_MESSAGES),
-            capabilities = setOf(AiCapability.CHAT_COMPLETIONS, AiCapability.STREAMING, AiCapability.TOOL_CALLING),
+            capabilities = setOf(AiCapability.CHAT_COMPLETIONS, AiCapability.STREAMING, AiCapability.TOOL_CALLING, AiCapability.VISION),
             docsUrl = "https://api-docs.deepseek.com",
             notes = "Also exposes an Anthropic-compatible endpoint at https://api.deepseek.com/anthropic.",
         ),

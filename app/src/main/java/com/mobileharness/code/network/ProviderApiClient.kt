@@ -5,6 +5,7 @@ import com.mobileharness.code.BuildConfig
 import com.mobileharness.code.R
 import com.mobileharness.code.data.AppPreferences
 import com.mobileharness.code.model.AiAuthType
+import com.mobileharness.code.model.DeepSeekProvider
 import com.mobileharness.code.model.ProviderProtocol
 import com.mobileharness.code.model.openCodeGoHeaders
 import com.mobileharness.code.token.TokenUsage
@@ -18,7 +19,23 @@ import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-data class DiscoveredModel(val id: String, val displayName: String = id, val isFree: Boolean = false)
+/**
+ * One model advertised by a provider's model list.
+ *
+ * [contextWindow], [maxOutputTokens] and [supportsVision] are whatever the provider chose to
+ * publish (DeepSeek sends `context_window` / `max_output_tokens` / `input_modalities`, OpenRouter
+ * sends `context_length` / `architecture`). A null means "the provider did not say", never
+ * "unsupported": the app must not invent a number, and it must not claim a model lacks vision
+ * merely because the list omitted the field.
+ */
+data class DiscoveredModel(
+    val id: String,
+    val displayName: String = id,
+    val isFree: Boolean = false,
+    val contextWindow: Long? = null,
+    val maxOutputTokens: Long? = null,
+    val supportsVision: Boolean? = null,
+)
 
 sealed interface ModelDiscoveryResult {
     data class Success(val models: List<DiscoveredModel>, val endpoint: String) : ModelDiscoveryResult
@@ -178,12 +195,14 @@ class ProviderApiClient(
         openRouterAllowFallbacks: Boolean = true,
         authType: AiAuthType = AiAuthType.API_KEY,
         customHeaders: Map<String, String> = emptyMap(),
+        /** DeepSeek thinking effort (`low`/`high`/`max`); ignored for every other provider. */
+        reasoningEffort: String? = null,
     ): ConnectionValidation = withContext(Dispatchers.IO) {
         if (baseUrl.isBlank() || model.isBlank()) {
             return@withContext ConnectionValidation.Failure(text(R.string.rt_api_required_fields, "Base URL, model, and API key are required."))
         }
         val endpoint = messagesEndpoint(baseUrl, protocol)
-        val body = validationBody(model, protocol, openRouterProviderOrder, openRouterAllowFallbacks)
+        val body = validationBody(model, protocol, openRouterProviderOrder, openRouterAllowFallbacks, reasoningEffort)
         // Gateways may need to cold-start a model before returning the first token.
         // A ten-second validation timeout produced false "network" failures even
         // though discovery and the endpoint itself were healthy.
@@ -262,6 +281,8 @@ class ProviderApiClient(
         images: List<CompletionImage> = emptyList(),
         authType: AiAuthType = AiAuthType.API_KEY,
         cacheEnabled: Boolean = false,
+        /** DeepSeek thinking effort (`low`/`high`/`max`); ignored for every other provider. */
+        reasoningEffort: String? = null,
     ): ChatCompletion = withContext(Dispatchers.IO) {
         if (baseUrl.isBlank() || model.isBlank()) {
             return@withContext ChatCompletion.Failure(
@@ -269,7 +290,7 @@ class ProviderApiClient(
             )
         }
         val endpoint = messagesEndpoint(baseUrl, protocol)
-        val body = completionBody(model, protocol, systemPrompt, userMessage, maxTokens, images, cacheEnabled)
+        val body = completionBody(model, protocol, systemPrompt, userMessage, maxTokens, images, cacheEnabled, reasoningEffort)
         val response = request(endpoint, "POST", apiKey, body, protocol, connectTimeoutMs = 12_000, readTimeoutMs = 60_000, authType = authType)
         when {
             response.code in 200..299 -> {
@@ -308,12 +329,13 @@ class ProviderApiClient(
         maxTokens: Int = COMPLETION_MAX_TOKENS,
         images: List<CompletionImage> = emptyList(),
         cacheEnabled: Boolean = false,
+        reasoningEffort: String? = null,
     ): String {
         val safeImages = images.filter { it.mimeType.isNotBlank() && it.base64.isNotBlank() }
         return when (protocol) {
             ProviderProtocol.OPENAI_CHAT -> chatCompletionBody(model, systemPrompt, userMessage, maxTokens, safeImages)
             ProviderProtocol.OPENAI_RESPONSES -> responsesBody(model, systemPrompt, userMessage, safeImages)
-            else -> anthropicMessagesBody(model, systemPrompt, userMessage, maxTokens, safeImages, cacheEnabled)
+            else -> anthropicMessagesBody(model, systemPrompt, userMessage, maxTokens, safeImages, cacheEnabled, reasoningEffort)
         }
     }
 
@@ -325,6 +347,7 @@ class ProviderApiClient(
         maxTokens: Int,
         images: List<CompletionImage>,
         cacheEnabled: Boolean,
+        reasoningEffort: String? = null,
     ): String {
         val content: Any = if (images.isEmpty()) {
             userMessage
@@ -364,6 +387,10 @@ class ProviderApiClient(
             .put("max_tokens", maxTokens)
             .put("system", system)
             .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
+            // DeepSeek's Anthropic-format thinking-effort control. It is omitted entirely when the
+            // caller passes nothing, so Anthropic itself and the other gateways see the exact same
+            // body they saw before this parameter existed.
+            .apply { DeepSeekProvider.outputConfig(reasoningEffort)?.let { put("output_config", it) } }
             .toString()
     }
 
@@ -570,6 +597,11 @@ class ProviderApiClient(
     }
 
     private fun modelEndpoints(baseUrl: String, protocol: ProviderProtocol): List<String> {
+        // The official DeepSeek API documents one catalogue endpoint at the API root and does not
+        // serve `/anthropic/models` or `/anthropic/v1/models` at all. Probing them spent two
+        // guaranteed failures on every refresh before reaching the endpoint that works, so the
+        // DeepSeek host short-circuits to its documented candidates.
+        DeepSeekProvider.modelDiscoveryEndpoints(baseUrl)?.let { return it }
         val base = baseUrl.trim().trimEnd('/')
         val withoutAnthropic = base.removeSuffix("/anthropic")
         val candidates = when (protocol) {
@@ -601,6 +633,7 @@ class ProviderApiClient(
         protocol: ProviderProtocol,
         openRouterProviderOrder: String = "",
         openRouterAllowFallbacks: Boolean = true,
+        reasoningEffort: String? = null,
     ): String = when (protocol) {
         ProviderProtocol.OPENAI_RESPONSES -> JSONObject()
             .put("model", model)
@@ -642,6 +675,7 @@ class ProviderApiClient(
                             .put("allow_fallbacks", openRouterAllowFallbacks),
                     )
                 }
+                DeepSeekProvider.outputConfig(reasoningEffort)?.let { body.put("output_config", it) }
             }
             .toString()
     }
@@ -688,6 +722,14 @@ class ProviderApiClient(
     }
 }
 
+/**
+ * Parses a provider's model list into [DiscoveredModel]s.
+ *
+ * Only ids that the provider actually publishes come out of here — nothing is added from a bundled
+ * table — so a model DeepSeek (or any other provider) adds tomorrow appears on the next refresh
+ * without an app update. The metadata fields are read defensively because every provider spells
+ * them differently and all of them are optional.
+ */
 object ModelResponseParser {
     fun parse(json: String): List<DiscoveredModel> = runCatching {
         val trimmed = json.trim()
@@ -705,18 +747,78 @@ object ModelResponseParser {
                     is JSONObject -> {
                         val id = item.optString("id").ifBlank { item.optString("name") }
                         if (id.isNotBlank()) {
-                            val label = item.optString("display_name").ifBlank { item.optString("displayName") }.ifBlank { id }
-                            val pricing = item.optJSONObject("pricing")
-                            val free = id.endsWith(":free", ignoreCase = true) || pricing?.let {
-                                listOf("prompt", "completion", "request").all { field ->
-                                    it.optString(field, "0").toDoubleOrNull() == 0.0
-                                }
-                            } == true
-                            add(DiscoveredModel(id, label, free))
+                            add(
+                                DiscoveredModel(
+                                    id = id,
+                                    displayName = displayName(item, id),
+                                    isFree = isFree(item, id),
+                                    contextWindow = contextWindow(item),
+                                    maxOutputTokens = maxOutputTokens(item),
+                                    supportsVision = supportsVision(item),
+                                ),
+                            )
                         }
                     }
                 }
             }
         }.distinctBy { it.id }.sortedWith(compareByDescending<DiscoveredModel> { it.isFree }.thenBy { it.displayName.lowercase() })
     }.getOrDefault(emptyList())
+
+    /**
+     * Human label. `display_name`/`displayName` are the common explicit spellings; DeepSeek and
+     * several gateways use `name`. A `name` identical to the id is ignored, otherwise the label
+     * would only repeat the id.
+     */
+    private fun displayName(item: JSONObject, id: String): String {
+        val explicit = item.optString("display_name").ifBlank { item.optString("displayName") }
+        if (explicit.isNotBlank()) return explicit
+        val name = item.optString("name")
+        return if (name.isNotBlank() && !name.equals(id, ignoreCase = true)) name else id
+    }
+
+    private fun isFree(item: JSONObject, id: String): Boolean {
+        if (id.endsWith(":free", ignoreCase = true)) return true
+        val pricing = item.optJSONObject("pricing") ?: return false
+        val fields = listOf("prompt", "completion", "request").filter { pricing.has(it) }
+        if (fields.isEmpty()) return false
+        return fields.all { pricing.optString(it, "0").toDoubleOrNull() == 0.0 }
+    }
+
+    /** DeepSeek: `context_window`; OpenRouter: `top_provider.context_length`/`context_length`. */
+    private fun contextWindow(item: JSONObject): Long? =
+        positive(item, "context_window")
+            ?: positive(item, "context_length")
+            ?: positive(item, "max_input_tokens")
+            ?: item.optJSONObject("top_provider")?.let { positive(it, "context_length") }
+
+    private fun maxOutputTokens(item: JSONObject): Long? =
+        positive(item, "max_output_tokens")
+            ?: positive(item, "max_completion_tokens")
+            ?: item.optJSONObject("top_provider")?.let { positive(it, "max_completion_tokens") }
+
+    /**
+     * Vision support, read from the input-modality lists providers actually publish. A boolean
+     * `supports_vision` flag is honoured when present. Anything else is null = "not stated".
+     */
+    private fun supportsVision(item: JSONObject): Boolean? {
+        if (item.has("supports_vision") && item.opt("supports_vision") is Boolean) {
+            return item.optBoolean("supports_vision")
+        }
+        val modalities = item.optJSONArray("input_modalities")
+            ?: item.optJSONObject("architecture")?.optJSONArray("input_modalities")
+            ?: item.optJSONObject("architecture")?.optJSONArray("modality")
+        if (modalities != null) {
+            for (index in 0 until modalities.length()) {
+                if (modalities.optString(index).contains("image", ignoreCase = true)) return true
+            }
+            return false
+        }
+        return null
+    }
+
+    private fun positive(item: JSONObject, field: String): Long? {
+        if (!item.has(field) || item.opt(field) == JSONObject.NULL) return null
+        val value = item.optLong(field, 0L)
+        return value.takeIf { it > 0L }
+    }
 }

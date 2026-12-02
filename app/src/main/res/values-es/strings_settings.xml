@@ -35,6 +35,7 @@
     <string name="st_downloading">Descargando…</string>
     <string name="st_effort_high">Alto</string>
     <string name="st_effort_high_caption">Máxima profundidad de razonamiento</string>
+    <string name="st_effort_max">Máximo</string>
     <string name="st_effort_low">Bajo</string>
     <string name="st_effort_low_caption">Respuesta rápida · razonamiento ligero</string>
     <string name="st_effort_medium">Medio</string>

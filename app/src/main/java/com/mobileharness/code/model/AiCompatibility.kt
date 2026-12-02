@@ -19,10 +19,15 @@ object AiCompatibility {
      * capability set; a model not listed falls back to its provider's advertised capabilities.
      */
     val knownModelCapabilities: Map<String, Set<AiCapability>> = mapOf(
-        // DeepSeek: strong chat + tools, but no vision.
-        "deepseek-chat" to setOf(AiCapability.CHAT_COMPLETIONS, AiCapability.STREAMING, AiCapability.TOOL_CALLING),
-        "deepseek-reasoner" to setOf(AiCapability.CHAT_COMPLETIONS, AiCapability.STREAMING, AiCapability.TOOL_CALLING),
-        "deepseek-v4-flash" to setOf(AiCapability.CHAT_COMPLETIONS, AiCapability.STREAMING, AiCapability.TOOL_CALLING),
+        // DeepSeek: strong chat + tools. Vision is **model-specific**, not provider-wide:
+        // `deepseek-flash` (DeepSeek-V4.1-Flash) reads images in user/tool_result content, while
+        // `deepseek-v4-pro` replaces them with "[Unsupported Image]". Saying "DeepSeek has no
+        // vision" was wrong; saying "DeepSeek always has vision" would be wrong for Pro.
+        // `deepseek-v4-flash` is the legacy alias that is routed to V4.1-Flash, so it inherits the
+        // Flash capability set. The discontinued deepseek-chat / deepseek-reasoner ids are not
+        // listed any more — a request for them fails with a 400 on the official API.
+        "deepseek-flash" to setOf(AiCapability.CHAT_COMPLETIONS, AiCapability.STREAMING, AiCapability.TOOL_CALLING, AiCapability.VISION),
+        "deepseek-v4-flash" to setOf(AiCapability.CHAT_COMPLETIONS, AiCapability.STREAMING, AiCapability.TOOL_CALLING, AiCapability.VISION),
         "deepseek-v4-pro" to setOf(AiCapability.CHAT_COMPLETIONS, AiCapability.STREAMING, AiCapability.TOOL_CALLING),
         // OpenAI flagship chat models support vision + tools + streaming.
         "gpt-4o" to setOf(AiCapability.CHAT_COMPLETIONS, AiCapability.RESPONSES_API, AiCapability.STREAMING, AiCapability.TOOL_CALLING, AiCapability.VISION),
