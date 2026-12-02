@@ -29,6 +29,7 @@
     <string name="md_time_days_ago">Πριν από %1$d ημ.</string>
     <string name="md_model_default">%1$s Προεπιλογή (%2$s)</string>
     <string name="md_model_opencode_default">Προεπιλογή OpenCode Zen</string>
+    <string name="md_model_opencode_go_default">Προεπιλογή OpenCode Go</string>
     <string name="md_activity_permission_denied">Δεν επιτρέπεται η πρόσβαση</string>
     <string name="md_reason_stopped_by_user">Διακόπηκε από τον χρήστη</string>
     <string name="md_reason_no_api_key">Δεν έχει αποθηκευτεί κλειδί API για %1$s.</string>

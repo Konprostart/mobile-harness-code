@@ -29,6 +29,7 @@
     <string name="md_time_days_ago">hace %1$d d</string>
     <string name="md_model_default">%1$s predeterminado (%2$s)</string>
     <string name="md_model_opencode_default">OpenCode Zen predeterminado</string>
+    <string name="md_model_opencode_go_default">OpenCode Go predeterminado</string>
     <string name="md_activity_permission_denied">Permiso denegado</string>
     <string name="md_reason_stopped_by_user">Detenido por el usuario</string>
     <string name="md_reason_no_api_key">No hay ninguna clave de API guardada para %1$s.</string>

@@ -105,6 +105,9 @@ object ModelPresets {
         ModelPreset("deepseek-v4-flash", "DeepSeek V4 Flash · fast", setOf(ProviderKind.OPENCODE_ZEN)),
         ModelPreset("gpt-oss-120b", "GPT-OSS 120B", setOf(ProviderKind.OPENCODE_ZEN)),
         ModelPreset("qwen3-coder", "Qwen3 Coder", setOf(ProviderKind.OPENCODE_ZEN)),
+
+        // ── OpenCode Go (subscription models; shown only for saved OpenCode Go profiles) ──
+        ModelPreset("deepseek-v4.1-flash", "DeepSeek V4.1 Flash · fast", setOf(ProviderKind.OPENCODE_GO)),
     )
 
     /** Presets relevant to [kind]; the model id still needs the user's provider to accept it. */

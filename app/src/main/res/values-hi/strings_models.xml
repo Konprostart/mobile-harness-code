@@ -29,6 +29,7 @@
     <string name="md_time_days_ago">%1$d दिन पहले</string>
     <string name="md_model_default">%1$s डिफ़ॉल्ट (%2$s)</string>
     <string name="md_model_opencode_default">OpenCode Zen डिफ़ॉल्ट</string>
+    <string name="md_model_opencode_go_default">OpenCode Go डिफ़ॉल्ट</string>
     <string name="md_activity_permission_denied">अनुमति अस्वीकृत</string>
     <string name="md_reason_stopped_by_user">उपयोगकर्ता द्वारा रोका गया</string>
     <string name="md_reason_no_api_key">%1$s के लिए कोई API कुंजी सहेजी नहीं गई है।</string>

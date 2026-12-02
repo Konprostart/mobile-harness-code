@@ -305,6 +305,9 @@ fun AgentScreen(
         val effectiveKey = apiKey.trim().ifBlank { newApiKey.trim() }
         val supportsPublicDiscovery = selectedKind == ProviderKind.LLM_ROUTER ||
             selectedKind == ProviderKind.OPENCODE_ZEN ||
+            // OpenCode Go publishes its catalog anonymously, like Zen; the saved key is still
+            // required for inference and is sent when present.
+            selectedKind == ProviderKind.OPENCODE_GO ||
             selectedKind == ProviderKind.CUSTOM // self-hosted servers often need no key
         if (effectiveKey.isBlank() && !supportsPublicDiscovery) {
             status = context.getString(R.string.st_discover_need_key)
@@ -2350,6 +2353,9 @@ private fun defaultModelsForProvider(kind: ProviderKind, context: android.conten
     )
     ProviderKind.OPENCODE_ZEN -> listOf(
         DiscoveredModel(ProviderKind.OPENCODE_ZEN.defaultModel, context.getString(R.string.md_model_opencode_default)),
+    )
+    ProviderKind.OPENCODE_GO -> listOf(
+        DiscoveredModel(ProviderKind.OPENCODE_GO.defaultModel, context.getString(R.string.md_model_opencode_go_default)),
     )
     ProviderKind.NVIDIA_NIM -> listOf(
         DiscoveredModel(ProviderKind.NVIDIA_NIM.defaultModel, "Qwen 2.5 Coder 32B"),

@@ -1,9 +1,12 @@
 package com.mobileharness.code.network
 
 import android.content.Context
+import com.mobileharness.code.BuildConfig
 import com.mobileharness.code.R
+import com.mobileharness.code.data.AppPreferences
 import com.mobileharness.code.model.AiAuthType
 import com.mobileharness.code.model.ProviderProtocol
+import com.mobileharness.code.model.openCodeGoHeaders
 import com.mobileharness.code.token.TokenUsage
 import com.mobileharness.code.token.TokenUsageParser
 import com.mobileharness.code.ui.AppStrings
@@ -76,8 +79,18 @@ internal fun buildAuthHeaders(protocol: ProviderProtocol, apiKey: String): List<
 /**
  * [context] is optional so existing call sites keep compiling; pass the application
  * context to return user-facing messages in the language picked inside the app.
+ *
+ * [openCodeSessionSeed] supplies the project id OpenCode Go's mandatory `x-opencode-session`
+ * header is derived from. It is a lambda rather than a value because the current project changes
+ * at runtime; the default reads the last opened project so every call site gets a stable id
+ * without threading one through. Tests pass a fixed seed.
  */
-class ProviderApiClient(private val context: Context? = null) {
+class ProviderApiClient(
+    private val context: Context? = null,
+    private val openCodeSessionSeed: () -> String = {
+        context?.let { runCatching { AppPreferences(it).lastProjectId }.getOrNull() }.orEmpty()
+    },
+) {
     private fun text(@androidx.annotation.StringRes id: Int, fallback: String, vararg args: Any): String =
         context?.let { AppStrings.get(it, id, *args) } ?: fallback
 
@@ -519,6 +532,15 @@ class ProviderApiClient(private val context: Context? = null) {
                     // OpenCode Zen expects requests to identify the OpenCode client and session.
                     setRequestProperty("User-Agent", "opencode/1.18.20")
                     setRequestProperty("x-session-id", "session-${UUID.randomUUID()}")
+                }
+                // OpenCode Go rejects inference calls without a session id, so the header is
+                // derived from the current project instead of a throwaway per-request value.
+                for ((name, value) in openCodeGoHeaders(
+                    endpoint,
+                    openCodeSessionSeed(),
+                    userAgent = "MobileHarness/${BuildConfig.VERSION_NAME}",
+                )) {
+                    setRequestProperty(name, value)
                 }
                 if (customHeaders.isNotEmpty()) {
                     // A redirect must never carry the user's headers to another host. Returning the

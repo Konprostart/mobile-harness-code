@@ -313,6 +313,8 @@ class ClaudeRuntimeBridge(
                 authToken = formatGateway?.sessionToken ?: secret,
                 localGatewayUrl = formatGateway?.url ?: openRouterGateway?.url,
                 customHeaders = customHeadersFor(provider),
+                // OpenCode Go requires its session header on every inference call.
+                sessionSeed = projectId,
             )
             DebugLog.d("ClaudeBridge", "Provider: ${provider.kind}, Model: ${provider.model}, BaseUrl: ${provider.baseUrl}")
             DebugLog.d("ClaudeBridge", "Launch environment keys: ${launch.environment.keys}")

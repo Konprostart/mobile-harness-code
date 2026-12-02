@@ -29,6 +29,7 @@
     <string name="md_time_days_ago">%1$d 天前</string>
     <string name="md_model_default">%1$s 默认（%2$s）</string>
     <string name="md_model_opencode_default">OpenCode Zen 默认</string>
+    <string name="md_model_opencode_go_default">OpenCode Go 默认</string>
     <string name="md_activity_permission_denied">权限被拒绝</string>
     <string name="md_reason_stopped_by_user">已被用户停止</string>
     <string name="md_reason_no_api_key">尚未保存 %1$s 的 API 密钥。</string>

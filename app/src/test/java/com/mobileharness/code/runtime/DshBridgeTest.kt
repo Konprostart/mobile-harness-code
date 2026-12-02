@@ -470,7 +470,10 @@ class AgentProviderPresetTest {
         assertTrue(ProviderKind.DEEPSEEK in DEEPSEEK_HARNESS_PROVIDERS)
         assertTrue(ProviderKind.NVIDIA_NIM in DEEPSEEK_HARNESS_PROVIDERS)
         assertTrue(ProviderKind.FREE_LLM_API in DEEPSEEK_HARNESS_PROVIDERS)
-        assertEquals(7, DEEPSEEK_HARNESS_PROVIDERS.size)
+        // OpenCode Go joined the list with its own dsh route; the count guards against accidental
+        // additions, so it moves exactly once per intentional provider.
+        assertTrue(ProviderKind.OPENCODE_GO in DEEPSEEK_HARNESS_PROVIDERS)
+        assertEquals(8, DEEPSEEK_HARNESS_PROVIDERS.size)
     }
 
     @Test

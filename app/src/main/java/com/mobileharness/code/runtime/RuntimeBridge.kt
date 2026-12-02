@@ -62,12 +62,16 @@ object RuntimeLaunchConfigBuilder {
      * @param customHeaders headers to add to the CLI's own API requests. Passed in rather than read
      *   from [ProviderProfile] because a header value can carry a token, and a profile is handed to
      *   other agents by the orchestrator; the caller resolves them from the encrypted store.
+     * @param sessionSeed project id used to derive the OpenCode Go session id. Go requires an
+     *   `x-opencode-session` header on every inference call; deriving it from the project keeps it
+     *   stable across turns so Go's routing and prompt cache stay warm.
      */
     fun build(
         profile: ProviderProfile,
         authToken: String? = null,
         localGatewayUrl: String? = null,
         customHeaders: Map<String, String> = emptyMap(),
+        sessionSeed: String = "",
     ): RuntimeLaunchConfig {
         val environment = linkedMapOf(
             "DISABLE_AUTOUPDATER" to "1",
@@ -133,13 +137,17 @@ object RuntimeLaunchConfigBuilder {
         // endpoint the CLI will actually call is the one the user configured them for. A provider
         // routed through the local format gateway (different host) or a subscription login (no base
         // URL) therefore never receives a token it was not entered for.
+        //
+        // OpenCode Go's session header joins the same map: it is likewise an app-managed header for
+        // the CLI's own API calls, and it goes through the identical origin gate below.
+        val goHeaders = com.mobileharness.code.model.openCodeGoAgentHeaders(profile.kind, sessionSeed)
         val launchBaseUrl = environment["ANTHROPIC_BASE_URL"]
-        if (launchBaseUrl != null && customHeaders.isNotEmpty() &&
+        val sameOrigin = launchBaseUrl != null &&
             com.mobileharness.code.model.baseUrlOrigin(launchBaseUrl) ==
             com.mobileharness.code.model.baseUrlOrigin(profile.resolvedBaseUrl)
-        ) {
+        if (sameOrigin && (customHeaders.isNotEmpty() || goHeaders.isNotEmpty())) {
             environment[com.mobileharness.code.model.CUSTOM_HEADERS_ENV] =
-                com.mobileharness.code.model.formatCustomHeaderLines(customHeaders)
+                com.mobileharness.code.model.formatCustomHeaderLines(customHeaders + goHeaders)
         }
         return RuntimeLaunchConfig(
             executable = "/usr/local/bin/claude",

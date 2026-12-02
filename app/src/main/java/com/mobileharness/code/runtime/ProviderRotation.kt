@@ -39,9 +39,10 @@ object ProviderRotation {
      * Default fallback chains. The primary (currently selected) candidate is prepended by [plan],
      * so the returned list describes the whole chain starting with the user's own model. Only
      * providers a coding agent can actually use (see [providersForAgent]) and providers with a
-     * saved key survive [plan]. `CUSTOM`, `NVIDIA_NIM` and `OPENCODE_ZEN` are intentionally absent
-     * from the *alternatives*: they need extra setup (base URL, wire protocol) a rotation chain
-     * cannot assume without the user's own configuration.
+     * saved key survive [plan]. `CUSTOM`, `NVIDIA_NIM`, `OPENCODE_ZEN` and `OPENCODE_GO` are
+     * intentionally absent from the *alternatives*: they need extra setup (base URL, wire
+     * protocol, or their own subscription key) a rotation chain cannot assume without the user's
+     * own configuration.
      */
     fun defaultCandidates(agent: AgentKind, primary: ProviderProfile): List<ProviderRotationCandidate> {
         if (agent == AgentKind.ANTIGRAVITY) return emptyList()

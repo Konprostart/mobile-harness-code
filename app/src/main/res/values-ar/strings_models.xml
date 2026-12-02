@@ -29,6 +29,7 @@
     <string name="md_time_days_ago">منذ %1$d ي</string>
     <string name="md_model_default">%1$s الافتراضي (%2$s)</string>
     <string name="md_model_opencode_default">OpenCode Zen الافتراضي</string>
+    <string name="md_model_opencode_go_default">OpenCode Go الافتراضي</string>
     <string name="md_activity_permission_denied">تم رفض الإذن</string>
     <string name="md_reason_stopped_by_user">أوقفه المستخدم</string>
     <string name="md_reason_no_api_key">لا يوجد مفتاح API محفوظ لـ %1$s.</string>

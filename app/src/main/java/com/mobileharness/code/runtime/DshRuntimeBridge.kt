@@ -241,7 +241,7 @@ class DshRuntimeBridge(
                 baseRoute.copy(custom = baseRoute.custom.copy(baseUrl = openRouterGateway!!.url))
             } else {
                 baseRoute
-            }
+            }.let { withOpenCodeGoSession(it, provider, projectId) }
             writeDshSettings(installed.rootfs, route, provider)
             val environment = linkedMapOf(
                 "DSH_HOME" to DSH_HOME_GUEST_PATH,
@@ -916,6 +916,14 @@ class DshRuntimeBridge(
                 appendLine("      apiKeyEnv: ${route.keyEnv}")
                 appendLine("      api: ${route.custom.api}")
                 appendLine("      baseURL: ${yamlQuote(route.custom.baseUrl)}")
+                if (route.headers.isNotEmpty()) {
+                    // dsh forwards these with every request to this provider. OpenCode Go needs
+                    // its session id here because the CLI cannot infer one itself.
+                    appendLine("      headers:")
+                    route.headers.toSortedMap().forEach { (name, value) ->
+                        appendLine("        $name: ${yamlQuote(value)}")
+                    }
+                }
                 appendLine("      models:")
                 appendLine("        - id: ${yamlQuote(provider.model.ifBlank { route.defaultModel })}")
             }
@@ -1464,9 +1472,28 @@ internal data class DshRoute(
     val keyEnv: String,
     val defaultModel: String,
     val custom: DshCustomRoute? = null,
+    /** Extra HTTP headers dsh must send with every request to this provider. */
+    val headers: Map<String, String> = emptyMap(),
 )
 
 internal data class DshCustomRoute(val api: String, val baseUrl: String)
+
+/**
+ * Adds the mandatory OpenCode Go session header to a route.
+ *
+ * Go rejects inference calls without `x-opencode-session`. The id comes from the project rather
+ * than the conversation so it survives a new chat, a restart and a checkpoint restore, keeping
+ * Go's routing and prompt cache warm.
+ */
+internal fun withOpenCodeGoSession(
+    route: DshRoute,
+    profile: ProviderProfile,
+    projectId: String,
+): DshRoute {
+    val headers = com.mobileharness.code.model.openCodeGoAgentHeaders(profile.kind, projectId)
+    if (headers.isEmpty()) return route
+    return route.copy(headers = route.headers + headers)
+}
 
 internal object DshRouteMapper {
     fun forProfile(profile: ProviderProfile): DshRoute {
@@ -1500,6 +1527,12 @@ internal object DshRouteMapper {
                 keyEnv = DshRuntimeBridge.FALLBACK_KEY_ENV,
                 defaultModel = model,
                 custom = DshCustomRoute("openai-responses", profile.resolvedBaseUrl),
+            )
+            ProviderKind.OPENCODE_GO -> DshRoute(
+                name = "opencode-go",
+                keyEnv = DshRuntimeBridge.FALLBACK_KEY_ENV,
+                defaultModel = model,
+                custom = DshCustomRoute("anthropic-messages", profile.resolvedBaseUrl),
             )
             ProviderKind.NVIDIA_NIM -> DshRoute(
                 name = "nvidia-nim",

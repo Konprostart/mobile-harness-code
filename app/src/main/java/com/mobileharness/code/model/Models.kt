@@ -35,6 +35,15 @@ enum class ProviderKind(
         fixedBaseUrl = true,
         fixedProtocol = true,
     ),
+    OPENCODE_GO(
+        "OpenCode Go",
+        "Models through the OpenCode Go subscription",
+        ProviderProtocol.ANTHROPIC_GATEWAY,
+        "https://opencode.ai/inference/go/anthropic",
+        "deepseek-v4.1-flash",
+        fixedBaseUrl = true,
+        fixedProtocol = true,
+    ),
     NVIDIA_NIM(
         "NVIDIA NIM",
         "OpenAI-compatible models hosted by NVIDIA",
@@ -105,6 +114,7 @@ val DEEPSEEK_HARNESS_PROVIDERS: Set<ProviderKind> = setOf(
     ProviderKind.LLM_ROUTER,
     ProviderKind.KIMI,
     ProviderKind.NVIDIA_NIM,
+    ProviderKind.OPENCODE_GO,
     ProviderKind.FREE_LLM_API,
     ProviderKind.CUSTOM,
 )
@@ -114,6 +124,10 @@ val DEEPSEEK_HARNESS_PROVIDERS: Set<ProviderKind> = setOf(
  * provider registry (no local format gateway), so the Claude-subscription login and the local
  * free-provider gateway are intentionally excluded — Goose cannot use an OAuth token and does not
  * route through the app's local shims.
+ *
+ * OpenCode Go is also excluded: it rejects inference calls that lack the mandatory
+ * `x-opencode-session` header, and Goose's provider registry has no channel for custom HTTP
+ * headers. Offering it there would produce a provider that always fails.
  */
 val GOOSE_PROVIDERS: Set<ProviderKind> = setOf(
     ProviderKind.ANTHROPIC,
@@ -134,6 +148,7 @@ val DSH_PROTOCOL_PROVIDERS: Set<ProviderKind> = setOf(
 
 fun defaultDshApiForProvider(kind: ProviderKind): String = when (kind) {
     ProviderKind.OPENCODE_ZEN -> "openai-responses"
+    ProviderKind.OPENCODE_GO -> "anthropic-messages"
     ProviderKind.NVIDIA_NIM -> "openai-completions"
     ProviderKind.FREE_LLM_API -> "openai-completions"
     else -> "anthropic-messages"
