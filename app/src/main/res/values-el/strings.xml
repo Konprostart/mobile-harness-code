@@ -87,6 +87,9 @@
     <string name="provider_active_connection">Ενεργή σύνδεση</string>
     <string name="provider_label">Πάροχος</string>
     <string name="provider_base_url">Βασικό URL</string>
+    <string name="provider_custom_headers">Προσαρμοσμένες κεφαλίδες HTTP</string>
+    <string name="provider_custom_headers_help">Προαιρετικό. Μία γραμμή Name: value ανά κεφαλίδα, αποστέλλεται μόνο σε αυτό το βασικό URL.</string>
+    <string name="provider_custom_headers_invalid">Ελέγξτε τη μορφή: Name: value, χωρίς διπλότυπα ονόματα, μόνο εκτυπώσιμο ASCII.</string>
     <string name="provider_model_id">ID μοντέλου</string>
     <string name="provider_api_keys">Κλειδιά API</string>
     <string name="provider_add_key">Προσθήκη κλειδιού</string>

@@ -87,6 +87,9 @@
     <string name="provider_active_connection">Conexión activa</string>
     <string name="provider_label">Proveedor</string>
     <string name="provider_base_url">URL base</string>
+    <string name="provider_custom_headers">Encabezados HTTP personalizados</string>
+    <string name="provider_custom_headers_help">Opcional. Una línea Nombre: valor por encabezado, se envía solo a esta URL base.</string>
+    <string name="provider_custom_headers_invalid">Revisa el formato: Nombre: valor, sin nombres duplicados y solo ASCII imprimible.</string>
     <string name="provider_model_id">ID del modelo</string>
     <string name="provider_api_keys">Claves de API</string>
     <string name="provider_add_key">Añadir clave</string>

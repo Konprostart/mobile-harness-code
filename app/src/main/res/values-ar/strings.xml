@@ -87,6 +87,9 @@
     <string name="provider_active_connection">الاتصال النشط</string>
     <string name="provider_label">المزود</string>
     <string name="provider_base_url">الرابط الأساسي</string>
+    <string name="provider_custom_headers">رؤوس HTTP مخصصة</string>
+    <string name="provider_custom_headers_help">اختياري. سطر واحد لكل Name: value، تُرسل إلى هذا الرابط الأساسي فقط.</string>
+    <string name="provider_custom_headers_invalid">تحقق من التنسيق: Name: value، بلا أسماء مكررة، وبأحرف ASCII قابلة للطباعة فقط.</string>
     <string name="provider_model_id">معرف النموذج</string>
     <string name="provider_api_keys">مفاتيح API</string>
     <string name="provider_add_key">إضافة مفتاح</string>

@@ -88,6 +88,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -100,6 +102,8 @@ import com.mobileharness.code.model.AgentKind
 import com.mobileharness.code.model.DSH_PROTOCOL_PROVIDERS
 import com.mobileharness.code.model.ProviderKind
 import com.mobileharness.code.model.ProviderProfile
+import com.mobileharness.code.model.agentAcceptsCustomHeaders
+import com.mobileharness.code.model.parseCustomHeaderLines
 import com.mobileharness.code.model.defaultDshApiForProvider
 import com.mobileharness.code.model.inferredDshApiForUrl
 import com.mobileharness.code.model.providersForAgent
@@ -174,6 +178,8 @@ internal fun formatAntigravityModelTier(id: String): String = when {
 fun AgentScreen(
     state: AppUiState,
     onSaveProvider: (ProviderProfile, String) -> Unit,
+    onSaveClaudeCustomHeaders: (String, String, String) -> Unit = { _, _, _ -> },
+    getClaudeCustomHeaders: (String, String) -> String = { _, _ -> "" },
     onDiscoverModels: suspend (ProviderProfile, String) -> ModelDiscoveryResult,
     onValidateProvider: suspend (ProviderProfile, String, List<DiscoveredModel>) -> ConnectionValidation,
     onPing: () -> Unit,
@@ -213,6 +219,18 @@ fun AgentScreen(
     var baseUrl by rememberSaveable(state.provider.baseUrl) { mutableStateOf(state.provider.baseUrl) }
     var model by rememberSaveable(state.provider.model) { mutableStateOf(state.provider.model) }
     var dshApi by rememberSaveable(state.provider.dshApi) { mutableStateOf(state.provider.dshApi) }
+    // Header text is secret-adjacent, so it is not put in the saved-state Bundle and it never rides
+    // on the provider profile; it is read from the encrypted store for the selected provider.
+    var customHeaders by remember(selectedProviderId, selectedKind) {
+        mutableStateOf(
+            if (agentAcceptsCustomHeaders(state.agentKind, selectedKind)) {
+                val effectiveUrl = if (selectedKind.fixedBaseUrl) selectedKind.defaultBaseUrl else baseUrl
+                getClaudeCustomHeaders(selectedProviderId, effectiveUrl)
+            } else {
+                ""
+            },
+        )
+    }
     var openRouterProviderOrder by rememberSaveable(state.provider.openRouterProviderOrder) {
         mutableStateOf(state.provider.openRouterProviderOrder)
     }
@@ -1083,6 +1101,7 @@ fun AgentScreen(
                         openRouterProviderOrder = openRouterProviderOrder,
                         openRouterAllowFallbacks = openRouterAllowFallbacks,
                         apiKey = apiKey,
+                        customHeaders = customHeaders,
                         models = models,
                         isDiscovering = isDiscovering,
                         isValidating = isValidating,
@@ -1102,6 +1121,7 @@ fun AgentScreen(
                             dshApi = defaultDshApiForProvider(kind)
                             openRouterProviderOrder = ""
                             openRouterAllowFallbacks = true
+                            customHeaders = ""
                             models = emptyList()
                             modelSearch = ""
                             showModels = false
@@ -1111,10 +1131,16 @@ fun AgentScreen(
                             statusProviderMessage = null
                         },
                         onBrowseLibrary = { showProviderLibrary = true },
-                        onBaseUrl = {
-                            baseUrl = it
+                        onBaseUrl = { newUrl ->
+                            baseUrl = newUrl
                             if (state.agentKind == AgentKind.DEEPSEEK_HARNESS && selectedKind == ProviderKind.CUSTOM) {
-                                dshApi = inferredDshApiForUrl(it)
+                                dshApi = inferredDshApiForUrl(newUrl)
+                            }
+                            // Headers are bound to one endpoint. Editing the URL keeps them with the
+                            // URL the user is looking at instead of leaving them pointing at the old
+                            // host, so the next request cannot carry them somewhere unintended.
+                            if (customHeaders.isNotBlank()) {
+                                onSaveClaudeCustomHeaders(selectedProviderId, newUrl.trim(), customHeaders)
                             }
                             models = emptyList()
                             status = null
@@ -1134,6 +1160,13 @@ fun AgentScreen(
                             status = null
                             statusProviderMessage = null
                             keyConnectionStatuses = emptyMap()
+                        },
+                        onCustomHeaders = { value ->
+                            customHeaders = value
+                            val effective = if (selectedKind.fixedBaseUrl) selectedKind.defaultBaseUrl else baseUrl.trim()
+                            onSaveClaudeCustomHeaders(selectedProviderId, effective, value)
+                            status = null
+                            statusProviderMessage = null
                         },
                         onNewKeyName = { newKeyName = it },
                         onNewApiKey = { newApiKey = it },
@@ -1586,6 +1619,47 @@ private fun AgentAntigravityCard(
     }
 }
 
+/**
+ * Custom HTTP headers for Claude Code's own API requests.
+ *
+ * Values are masked so a private token cannot be shoulder-surfed or captured in a screenshot of
+ * the settings screen. The text is validated on every keystroke and only ever persisted while it
+ * parses, so the CLI can never be handed lines it would apply in an unpredictable way.
+ */
+@Composable
+private fun CustomHeadersField(value: String, onValueChange: (String) -> Unit) {
+    val invalid = remember(value) { parseCustomHeaderLines(value) == null }
+    val masked = remember(value) {
+        VisualTransformation { text ->
+            val hidden = text.text.split('\n').joinToString("\n") { line ->
+                val separator = line.indexOf(':')
+                if (separator < 0) line else line.take(separator + 1) + "•".repeat(line.length - separator - 1)
+            }
+            TransformedText(AnnotatedString(hidden), OffsetMapping.Identity)
+        }
+    }
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(stringResource(R.string.provider_custom_headers)) },
+        supportingText = {
+            Text(
+                stringResource(
+                    if (invalid) R.string.provider_custom_headers_invalid
+                    else R.string.provider_custom_headers_help,
+                ),
+            )
+        },
+        isError = invalid,
+        minLines = 2,
+        maxLines = 4,
+        visualTransformation = masked,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+    )
+}
+
 @Composable
 private fun AgentProviderCard(
     onTest: () -> Unit = {},
@@ -1597,6 +1671,7 @@ private fun AgentProviderCard(
     openRouterProviderOrder: String,
     openRouterAllowFallbacks: Boolean,
     apiKey: String,
+    customHeaders: String,
     models: List<DiscoveredModel>,
     isDiscovering: Boolean,
     isValidating: Boolean,
@@ -1615,6 +1690,7 @@ private fun AgentProviderCard(
     onDshApi: (String) -> Unit,
     onOpenRouterProviderOrder: (String) -> Unit,
     onOpenRouterAllowFallbacks: (Boolean) -> Unit,
+    onCustomHeaders: (String) -> Unit = {},
     onNewKeyName: (String) -> Unit,
     onNewApiKey: (String) -> Unit,
     onToggleNewKey: () -> Unit,
@@ -1762,6 +1838,9 @@ private fun AgentProviderCard(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
                         )
+                        if (agentAcceptsCustomHeaders(state.agentKind, selectedKind)) {
+                            CustomHeadersField(customHeaders, onCustomHeaders)
+                        }
                         if (selectedKind == ProviderKind.LLM_ROUTER) {
                             OutlinedTextField(
                                 value = openRouterProviderOrder,

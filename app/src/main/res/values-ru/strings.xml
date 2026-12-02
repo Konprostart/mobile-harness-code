@@ -87,6 +87,9 @@
     <string name="provider_active_connection">Активное подключение</string>
     <string name="provider_label">Провайдер</string>
     <string name="provider_base_url">Базовый URL</string>
+    <string name="provider_custom_headers">Свои заголовки HTTP</string>
+    <string name="provider_custom_headers_help">Необязательно. По одной строке «Имя: значение»; отправляются только на этот базовый URL.</string>
+    <string name="provider_custom_headers_invalid">Проверьте формат: «Имя: значение», без повторяющихся имён, только печатный ASCII.</string>
     <string name="provider_model_id">ID модели</string>
     <string name="provider_api_keys">Ключи API</string>
     <string name="provider_add_key">Добавить ключ</string>

@@ -87,6 +87,9 @@
     <string name="provider_active_connection">Active connection</string>
     <string name="provider_label">Provider</string>
     <string name="provider_base_url">Base URL</string>
+    <string name="provider_custom_headers">Custom HTTP headers</string>
+    <string name="provider_custom_headers_help">Optional. One Name: value per line, sent only to this Base URL.</string>
+    <string name="provider_custom_headers_invalid">Check the format: Name: value, no duplicate names, printable ASCII only.</string>
     <string name="provider_model_id">Model ID</string>
     <string name="provider_api_keys">API keys</string>
     <string name="provider_add_key">Add key</string>

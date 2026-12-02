@@ -2633,6 +2633,8 @@ private fun RootScreenHost(
                     onSaveProvider = { profile, key ->
                         viewModel.updateProvider(profile, key)
                     },
+                    onSaveClaudeCustomHeaders = viewModel::saveClaudeCustomHeaders,
+                    getClaudeCustomHeaders = viewModel::getClaudeCustomHeaders,
                     onDiscoverModels = viewModel::discoverModels,
                     onValidateProvider = viewModel::validateProvider,
                     onPing = viewModel::pingApi,

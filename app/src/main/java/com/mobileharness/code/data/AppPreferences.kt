@@ -56,6 +56,13 @@ import java.time.Instant
 class AppPreferences(private val context: Context) {
     private val preferences = context.getSharedPreferences("pocket_preferences", Context.MODE_PRIVATE)
 
+    /**
+     * Claude Code custom headers live in their own encrypted store, never in [ApiKeyVault], so the
+     * API-key backup export cannot contain them. Created lazily because opening it touches the
+     * Android Keystore, which most launches never need.
+     */
+    private val customHeaderStore by lazy { CustomHeaderStore(context) }
+
     var onboardingComplete: Boolean
         get() = preferences.getBoolean("onboarding_complete", false)
         set(value) { preferences.edit().putBoolean("onboarding_complete", value).apply() }
@@ -806,6 +813,30 @@ class AppPreferences(private val context: Context) {
         }
     }
 
+    /**
+     * Custom headers stored for one Claude Code provider, bound to [baseUrl].
+     *
+     * Returns "" unless the configured base URL still matches the one they were entered for, so a
+     * provider repointed at another host never carries the old endpoint's headers with it.
+     */
+    fun claudeCustomHeaders(providerId: String, baseUrl: String): String =
+        customHeaderStore.load(CustomHeaderStore.scopeFor(AgentKind.CLAUDE_CODE.stableId, providerId), baseUrl)
+
+    /**
+     * Persists custom headers for one Claude Code provider.
+     *
+     * Kept out of [saveProvider] on purpose: provider saves happen from several unrelated flows
+     * (onboarding, test providers, model discovery) that build a profile without header text, and
+     * those must not silently erase what the user entered. Blank headers clear the entry; invalid
+     * header text is rejected and leaves the previous value untouched.
+     */
+    fun saveClaudeCustomHeaders(providerId: String, baseUrl: String, headers: String): Boolean =
+        customHeaderStore.save(
+            CustomHeaderStore.scopeFor(AgentKind.CLAUDE_CODE.stableId, providerId),
+            baseUrl,
+            headers,
+        )
+
     fun saveProvider(profile: ProviderProfile, agent: AgentKind? = null) {
         val editor = preferences.edit()
             .putString("provider_kind", profile.kind.name)
@@ -880,13 +911,14 @@ class AppPreferences(private val context: Context) {
         } else {
             kind.name
         }
+        val effectiveBaseUrl = if (useStoredValues) {
+            preferences.getString("${sourcePrefix}base_url", kind.defaultBaseUrl) ?: kind.defaultBaseUrl
+        } else {
+            kind.defaultBaseUrl
+        }
         return ProviderProfile(
             kind = kind,
-            baseUrl = if (useStoredValues) {
-                preferences.getString("${sourcePrefix}base_url", kind.defaultBaseUrl) ?: kind.defaultBaseUrl
-            } else {
-                kind.defaultBaseUrl
-            },
+            baseUrl = effectiveBaseUrl,
             model = model,
             hasSecret = vault.contains(resolvedProviderId),
             providerId = resolvedProviderId,

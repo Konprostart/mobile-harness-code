@@ -132,6 +132,13 @@ class ClaudeRuntimeBridge(
     private val context: Context,
     private val sessionStore: RuntimeSessionStore = RuntimeSessionStore(context.filesDir),
     private val secretFor: (ProviderProfile) -> String?,
+    /**
+     * Headers to add to this profile's API requests, resolved by the caller from the encrypted
+     * store and bound to the profile's base URL. Deliberately not a field on [ProviderProfile]:
+     * a header value can carry a token, and profiles are handed to other agents by the
+     * orchestrator, so only the agent that owns the endpoint may ever see them.
+     */
+    private val customHeadersFor: (ProviderProfile) -> Map<String, String> = { emptyMap() },
 ) : RuntimeBridge {
     private val installer = RuntimeInstaller(context)
     private val promptEngine = PromptEngine()
@@ -305,6 +312,7 @@ class ClaudeRuntimeBridge(
                 // the real secret because no local gateway sits in front of them.
                 authToken = formatGateway?.sessionToken ?: secret,
                 localGatewayUrl = formatGateway?.url ?: openRouterGateway?.url,
+                customHeaders = customHeadersFor(provider),
             )
             DebugLog.d("ClaudeBridge", "Provider: ${provider.kind}, Model: ${provider.model}, BaseUrl: ${provider.baseUrl}")
             DebugLog.d("ClaudeBridge", "Launch environment keys: ${launch.environment.keys}")
@@ -467,7 +475,11 @@ class ClaudeRuntimeBridge(
         val installed = installer.installedRuntime()
         val probeDir = File(context.cacheDir, "claude-hello").apply { mkdirs() }
         val outputFile = File(context.cacheDir, "claude-hello-${System.nanoTime()}.log")
-        val launch = RuntimeLaunchConfigBuilder.build(provider, authToken = secret)
+        val launch = RuntimeLaunchConfigBuilder.build(
+            provider,
+            authToken = secret,
+            customHeaders = customHeadersFor(provider),
+        )
         val command = listOf(
             launch.executable,
             "-p", "Reply with exactly: ok",

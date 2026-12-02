@@ -58,7 +58,17 @@ internal fun localServerPlaceholderKey(profile: ProviderProfile): String =
     if (profile.kind == com.mobileharness.code.model.ProviderKind.CUSTOM) "no-key-required" else ""
 
 object RuntimeLaunchConfigBuilder {
-    fun build(profile: ProviderProfile, authToken: String? = null, localGatewayUrl: String? = null): RuntimeLaunchConfig {
+    /**
+     * @param customHeaders headers to add to the CLI's own API requests. Passed in rather than read
+     *   from [ProviderProfile] because a header value can carry a token, and a profile is handed to
+     *   other agents by the orchestrator; the caller resolves them from the encrypted store.
+     */
+    fun build(
+        profile: ProviderProfile,
+        authToken: String? = null,
+        localGatewayUrl: String? = null,
+        customHeaders: Map<String, String> = emptyMap(),
+    ): RuntimeLaunchConfig {
         val environment = linkedMapOf(
             "DISABLE_AUTOUPDATER" to "1",
             // Skip telemetry, error reporting and other background network calls. Each one costs
@@ -118,6 +128,18 @@ object RuntimeLaunchConfigBuilder {
                     environment["ANTHROPIC_API_KEY"] = authToken
                 }
             }
+        }
+        // Custom headers travel with the CLI's own API requests, so they are attached only when the
+        // endpoint the CLI will actually call is the one the user configured them for. A provider
+        // routed through the local format gateway (different host) or a subscription login (no base
+        // URL) therefore never receives a token it was not entered for.
+        val launchBaseUrl = environment["ANTHROPIC_BASE_URL"]
+        if (launchBaseUrl != null && customHeaders.isNotEmpty() &&
+            com.mobileharness.code.model.baseUrlOrigin(launchBaseUrl) ==
+            com.mobileharness.code.model.baseUrlOrigin(profile.resolvedBaseUrl)
+        ) {
+            environment[com.mobileharness.code.model.CUSTOM_HEADERS_ENV] =
+                com.mobileharness.code.model.formatCustomHeaderLines(customHeaders)
         }
         return RuntimeLaunchConfig(
             executable = "/usr/local/bin/claude",

@@ -87,6 +87,9 @@
     <string name="provider_active_connection">当前连接</string>
     <string name="provider_label">服务商</string>
     <string name="provider_base_url">基准地址 (Base URL)</string>
+    <string name="provider_custom_headers">自定义 HTTP 请求头</string>
+    <string name="provider_custom_headers_help">可选。每行一个 Name: value，仅发送到此基准地址。</string>
+    <string name="provider_custom_headers_invalid">请检查格式：Name: value，名称不可重复，只能使用可打印 ASCII 字符。</string>
     <string name="provider_model_id">模型 ID</string>
     <string name="provider_api_keys">API 密钥</string>
     <string name="provider_add_key">添加密钥</string>

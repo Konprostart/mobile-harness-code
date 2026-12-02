@@ -52,6 +52,8 @@ import com.mobileharness.code.model.AndroidTemplate
 import com.mobileharness.code.model.ProjectChat
 import com.mobileharness.code.model.ProviderKind
 import com.mobileharness.code.model.ProviderProfile
+import com.mobileharness.code.model.agentAcceptsCustomHeaders
+import com.mobileharness.code.model.parseCustomHeaderLines
 import com.mobileharness.code.model.RecoveryDecision
 import com.mobileharness.code.model.RecoveryFailureInfo
 import com.mobileharness.code.model.RuntimeEvent
@@ -1077,7 +1079,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
     private val resumePolicy = SessionResumePolicy()
-    private val claudeRuntime = ClaudeRuntimeBridge(application) { profile -> vault.get(profile.keyId) }
+    private val claudeRuntime = ClaudeRuntimeBridge(
+        application,
+        secretFor = { profile -> vault.get(profile.keyId) },
+        // Only this agent sends these headers, and only to the endpoint they were entered for.
+        customHeadersFor = { profile -> customHeadersFor(profile, AgentKind.CLAUDE_CODE) },
+    )
     private val dshRuntime = DshRuntimeBridge(application) { profile -> vault.get(profile.keyId) }
     private val gooseRuntime = GooseRuntimeBridge(application) { profile -> vault.get(profile.keyId) }
     private val installer = RuntimeInstaller(application)
@@ -6990,6 +6997,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         autoPingApi()
     }
 
+    /**
+     * Persists Claude Code custom headers for one provider, bound to [baseUrl].
+     *
+     * Called as the field changes rather than from [finishOnboarding], so the text is stored even
+     * if the user never taps "Test connection". Blank text clears the entry; invalid text is
+     * rejected by the store and leaves the previous value in place.
+     */
+    fun saveClaudeCustomHeaders(providerId: String, baseUrl: String, headers: String) {
+        preferences.saveClaudeCustomHeaders(providerId, baseUrl, headers)
+    }
+
+    /** Stored headers for one provider, bound to [baseUrl]; used to prefill the settings field. */
+    fun getClaudeCustomHeaders(providerId: String, baseUrl: String): String =
+        preferences.claudeCustomHeaders(providerId, baseUrl)
+
+    /**
+     * Headers to attach to a request for [profile], resolved from the encrypted store.
+     *
+     * The store holds the base-URL binding, so a profile whose URL has since changed resolves to
+     * no headers instead of carrying a token to the new host.
+     */
+    private fun customHeadersFor(profile: ProviderProfile, agent: AgentKind): Map<String, String> {
+        if (!agentAcceptsCustomHeaders(agent, profile.kind)) return emptyMap()
+        val stored = preferences.claudeCustomHeaders(profile.providerId, profile.resolvedBaseUrl)
+        return parseCustomHeaderLines(stored).orEmpty()
+    }
+
     fun finishAntigravityOnboarding() {
         check(_state.value.antigravityAuth.status == AntigravityAuthStatus.SIGNED_IN) {
             str(R.string.vm_antigravity_sign_in_first)
@@ -7549,6 +7583,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             key,
             providerProtocolForAgent(profile, _state.value.agentKind),
             authType,
+            customHeaders = customHeadersFor(profile, _state.value.agentKind),
         )
         if (result is ModelDiscoveryResult.Success) {
             modelDiscoveryStore.save(profile.providerId, result.models, result.endpoint)
@@ -7575,6 +7610,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             profile.openRouterProviderOrder,
             profile.openRouterAllowFallbacks,
             authType = AiProviderCatalog.authTypeFor(profile.providerId),
+            customHeaders = customHeadersFor(profile, _state.value.agentKind),
         )
     }
 
