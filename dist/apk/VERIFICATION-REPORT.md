@@ -1,20 +1,20 @@
-# APK Verification Report — OpenCode Zen restored (v1.26.9)
+# APK Verification Report — Goose provider fix (v1.26.10)
 
-Generated: 2026-12-02 15:47:59 UTC
-File: dist/apk/mobile-harness-online-1.26.9-signing-2026-12-02.apk
-Size: 111947205 bytes
-SHA-256: 77a374cfe7861a1a8cba708b9dd49830297588b1e389a6ff8c5b3586e618a890
-Release: https://github.com/Konprostart/mobile-harness-code/releases/tag/v1.26.9
-Source: commit 701ef85 (tag v1.26.9)
-CI: run 46912626583 built, tested and linted main; run 46915400168 built, tested,
+Generated: 2026-12-02 18:37:59 UTC
+File: dist/apk/mobile-harness-online-1.26.10-signing-2026-12-02.apk
+Size: 111952552 bytes
+SHA-256: 70b648ffef514f8eecb0095c600a7b7f4ce103e53f6a08daf95a0935498071c5
+Release: https://github.com/Konprostart/mobile-harness-code/releases/tag/v1.26.10
+Source: commit 3b34d57 (tag v1.26.10)
+CI: run 46934447513 built, tested and linted main; run 46935108486 built, tested,
     linted and published the unsigned APK for the tag; the signed build below
     replaced that asset. The digest GitHub reports for the published asset is
-    sha256:77a374cfe7861a1a8cba708b9dd49830297588b1e389a6ff8c5b3586e618a890,
+    sha256:70b648ffef514f8eecb0095c600a7b7f4ce103e53f6a08daf95a0935498071c5,
     which matches the SHA-256 above.
 
 ## Identity
 ```
-package: name='com.mobileharness.code' versionCode='72' versionName='1.26.9' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'
+package: name='com.mobileharness.code' versionCode='73' versionName='1.26.10' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'
 minSdkVersion:'28'
 targetSdkVersion:'28'
 ```
@@ -29,12 +29,12 @@ Signer #1 certificate DN: CN=Mobile Harness Code, OU=Mobile, O=Konprostart, L=In
 Signer #1 certificate SHA-256 digest: f72043e45e10a2974925e38569d4b09db176dee4caf156eb98e90ff930a5750f
 ```
 Same release certificate as every previous release; upgrades install in place over
-an existing v1.26.8 install (package unchanged, versionCode increased 71 → 72).
+an existing v1.26.9 install (package unchanged, versionCode increased 72 → 73).
 
 Scheme coverage is reported by `apksigner verify --min-sdk-version 21`: all three
 schemes are present. Without that flag apksigner derives minSdk 28 from the
-manifest and stops reporting v1/v2 as unnecessary. `META-INF/MANIFEST.MF`,
-`META-INF/CERT.SF` and `META-INF/CERT.RSA` are physically present in the archive:
+manifest and stops reporting v1/2/3 as required. The JAR signature files are
+physically present in the archive:
 
 ```
     32221  META-INF/CERT.SF
@@ -42,119 +42,136 @@ manifest and stops reporting v1/v2 as unnecessary. `META-INF/MANIFEST.MF`,
     32144  META-INF/MANIFEST.MF
 ```
 
-## ZIP alignment (16 KiB pages)
-```
-zipalign -c -P 16 4 → exit 0
-```
+`zipalign -c 4` passes and `unzip -t` reports no errors.
 
-## ZIP integrity
-```
-No errors detected
-```
+## What changed
 
-## Native libraries (arm64-v8a, AArch64 ELF)
-```
-lib/arm64-v8a/libandroid-shmem.so              15752
-lib/arm64-v8a/libandroidx.graphics.path.so     10096
-lib/arm64-v8a/libpocketspawn.so                 8712
-lib/arm64-v8a/libproot.so                     232632
-lib/arm64-v8a/libprootloader.so                18120
-lib/arm64-v8a/libtalloc.so                     38024
-lib/arm64-v8a/libzstd-jni-1.5.7-12.so         628680
-```
-The C sources in app/src/main/cpp are unchanged in this release. This build was
-produced on an aarch64 host where the installed NDK cannot run its x86_64 host
-tools, so it packaged the five project libraries through the supported
-`-PmhPrebuiltJni=true` path from prebuilt-jni/; their digests are identical to
-the libraries in the v1.26.1 signed release, which CI compiled from these same
-sources. libzstd-jni is the third-party Maven AAR and differs from v1.26.1 only
-in ELF section-name ordering (identical code and data).
+Goose never received a single provider credential. The bridge exported the key as
+`GOOSE_PROVIDER__API_KEY` and the endpoint as `GOOSE_PROVIDER__HOST`. Goose has no
+such variables: a provider resolves its credential by reading the environment
+variable named by the key it declares (`Config::get_secret` →
+`env::var(key.to_uppercase())`), and an endpoint through `get_param`, which reads
+the same plain, uppercase name. Every provider therefore failed at startup with
+"Required API key … is not set", which the app then reported as a *rejected* key.
 
-The bundled offline Antigravity package is unchanged and still present:
-`assets/runtime/pocketdev-agy-arm64-2026.09.1.tar.zst`, 41870025 bytes.
+| | Before | After |
+|---|---|---|
+| DeepSeek provider name | `deepseek` (not registered) | `custom_deepseek` |
+| Anthropic key | `GOOSE_PROVIDER__API_KEY` | `ANTHROPIC_API_KEY` |
+| OpenRouter key | `GOOSE_PROVIDER__API_KEY` | `OPENROUTER_API_KEY` |
+| DeepSeek key | `GOOSE_PROVIDER__API_KEY` | `DEEPSEEK_API_KEY` |
+| Kimi key | `GOOSE_PROVIDER__API_KEY` | `MOONSHOT_API_KEY` |
+| NVIDIA NIM key | `GOOSE_PROVIDER__API_KEY` | `NVIDIA_API_KEY` |
+| Custom API key | `GOOSE_PROVIDER__API_KEY` | `OPENAI_API_KEY` |
+| Anthropic endpoint | — | `ANTHROPIC_HOST` |
+| OpenRouter endpoint | — | `OPENROUTER_HOST` (without our `/api` suffix) |
+| Kimi endpoint | Goose default (China Mainland) | `MOONSHOT_BASE_URL=https://api.moonshot.ai/v1` |
+| Custom endpoint | `GOOSE_PROVIDER__HOST` (ignored, fell back to api.openai.com) | `OPENAI_BASE_URL` |
+| Missing-key error | shown as "rejected the saved API key" | distinct localized message |
 
-## OpenCode Zen surface
+DeepSeek and NVIDIA NIM ship a literal `base_url` in their Goose definition and
+expose no override variable, so no endpoint variable is emitted for them.
 
-One function hid Zen from every picker, and nothing else in the codebase agreed
-with it. The provider's wire surface had stayed fully wired the whole time:
+Endpoint values are converted to Goose's convention rather than passed through:
+Goose appends `api/v1/chat/completions` to an OpenRouter host (so the app-side
+`/api` suffix is stripped, otherwise the path would double), and it derives the
+base path from a version segment (so `https://api.moonshot.ai/v1` becomes
+`v1/chat/completions`).
 
-```
-endpoint     https://opencode.ai/zen/v1        (fixedBaseUrl, fixedProtocol)
-protocol     openai-responses
-dsh route    opencode-zen  (api: openai-responses)
-models       deepseek-v4-flash, gpt-oss-120b, qwen3-coder
-key slot     OPENCODE_ZEN (separate from OPENCODE_GO)
-```
+The key values come from the app's existing encrypted vault and are only forwarded
+to the spawned process. Nothing is re-saved, migrated or deleted; the saved
+provider selection, model and key are used as they are. No other agent, provider,
+key store, signing path or security control was touched, and the set of providers
+Goose may be paired with is unchanged.
 
-`providersForAgent()` is what the agent picker and the model picker both build
-their provider list from, and its `CLAUDE_CODE` branch carried
-`entries.filterNot { it == ProviderKind.OPENCODE_ZEN }` while
-`DEEPSEEK_HARNESS_PROVIDERS` omitted Zen entirely. The result was a provider that
-`loadProvider()` would migrate away from even when a profile and key existed.
+### Verified against Goose v1.61.1
 
-The fix is scoped to visibility and adds nothing to the wire path:
+The pinned version is also the `latest` release. The identifiers were read from
+the sources of that exact tag (`66a0e6ce`), not inferred:
 
-- `DEEPSEEK_HARNESS_PROVIDERS` gains `OPENCODE_ZEN`, so its existing
-  `opencode-zen` route becomes selectable again.
-- `providersForAgent(CLAUDE_CODE)` returns the full `ProviderKind` list again.
-  Zen reaches the CLI through the local format gateway, because Claude Code only
-  speaks Anthropic Messages and Zen speaks OpenAI Responses.
-- Goose and Antigravity still exclude Zen. Goose's provider registry has no
-  channel for a custom Responses base URL or custom headers, and Antigravity
-  signs in with a Google account; offering Zen there would only produce a
-  provider that always fails.
-- `loadProvider()` needed no change: it already restores a stored kind whenever
-  the agent offers it, so a saved Zen selection, its model and its key come back
-  untouched with no migration and no data loss.
+- `crates/oi-kit-providers/src/declarative/definitions/deepseek.json` →
+  `"name": "custom_deepseek"`, `"api_key_env": "DEEPSEEK_API_KEY"`
+- `.../moonshot.json` → `"name": "moonshot"`, `"api_key_env": "MOONSHOT_API_KEY"`,
+  `"base_url": "${MOONSHOT_BASE_URL}"` (default `https://api.moonshot.cn/v1/chat/completions`)
+- `.../nvidia.json` → `"name": "nvidia"`, `"api_key_env": "NVIDIA_API_KEY"`
+- `crates/goose/src/config/base.rs` → `get_secret` / `get_param` read
+  `env::var(key.to_uppercase())`
+- `crates/goose/src/providers/anthropic_def.rs` → `ANTHROPIC_API_KEY`, `ANTHROPIC_HOST`
+- `crates/goose/src/providers/openrouter_def.rs` → `OPENROUTER_API_KEY`, `OPENROUTER_HOST`
+- `crates/goose/src/providers/openai_def.rs` → `OPENAI_API_KEY`, `OPENAI_BASE_URL`
+  / `OPENAI_HOST`, host resolution order
+- `crates/oi-kit-providers/src/openai.rs` → `derive_base_path` appends
+  `chat/completions` to a version segment
+- `crates/goose/src/providers/provider_registry.rs` → the registry key is the
+  definition's `name` field
 
-Zen and OpenCode Go remain separate in every dimension — subscription, endpoint,
-model ids and key slot — so neither absorbs the other.
+No occurrence of `GOOSE_PROVIDER__API_KEY` or `GOOSE_PROVIDER__HOST` remains in the
+shipped dex (checked directly in `classes*.dex`).
 
 ## Tests
 
-New: `OpenCodeZenVisibilityTest` (15 tests) pins visibility per agent, separation
-from OpenCode Go (endpoint, model, protocol, key id, session header), the pinned
-endpoint under stored drift, the model set without Go's ids leaking in, the
-distinct dsh route names, the format gateway that makes Zen usable in Claude
-Code, saved-profile restoration in `loadProvider`, picker wiring, and the
-translated labels in all seven locales.
-
-Updated in place: `DshBridgeTest.AgentProviderPresetTest` previously encoded the
-regression itself — `openCodeZenIsNotOfferedForAnyAgent()` asserted that no agent
-could see Zen, and the DSH provider count was pinned at 8. It now asserts the
-correct contract (Zen offered for DSH and Claude Code, not for Goose or
-Antigravity) and the count is 9. No other assertion was weakened.
-
-## Full suite
-
 ```
-classes=233  tests=1951  failures=0  errors=0  skipped=1
+classes=235  tests=1977  failures=0  errors=0  skipped=1
 ```
-1951 tests, up from 1936 in v1.26.8. The 15 new tests are
-`OpenCodeZenVisibilityTest`. The single skipped test is pre-existing.
-`lintOnlineRelease` passed locally in the same build and in CI (0 errors, 318
-pre-existing warnings).
+1977 tests, up from 1951 in v1.26.9. The 26 new tests:
+
+- `GooseProviderEnvironmentTest` (19): provider names for every offered kind,
+  the credential variable for each, absence of both legacy variables, explicit
+  Anthropic host, OpenRouter `/api` stripping, custom `OPENAI_BASE_URL`, Kimi
+  international base URL (`.ai`, `.cn` and already-`/v1` inputs), no endpoint
+  override for DeepSeek/NVIDIA, model forwarding, unchanged approval and loop
+  bounds, safe fallback for kinds Goose is not offered, and the missing-key vs
+  rejected-key classification including the order that makes "also mentions an
+  API key" still a missing key.
+- `GooseProviderWiringTest` (7): the bridge feeds the environment into the spawned
+  process, no main source reintroduces either legacy variable, the classifier runs
+  before the rejection message, the new message exists in all seven locales, the
+  offered provider set is unchanged, and every offered kind has a mapping.
+
+Updated in place: `GooseAcpTest` previously asserted the broken contract —
+`GOOSE_PROVIDER__API_KEY` and `GOOSE_PROVIDER__HOST` and `deepseek` as the DeepSeek
+provider. Those three assertions now encode the correct contract (the provider's
+own key variable, `OPENAI_BASE_URL`, `custom_deepseek`). All other assertions in
+the file are untouched; nothing was weakened to make the new code pass.
+
+`lintOnlineRelease` passed in the same build and in CI: 0 errors, 318 pre-existing
+warnings, 8 hints.
+
+`testOnlineReleaseUnitTest` was executed from scratch for this build (the task ran,
+it was not `UP-TO-DATE`).
+
+## Contents
+
+Confirmed inside the published artifact:
+
+- dex: `custom_deepseek`, `gooseProviderName`, `gooseApiKeyVariable`,
+  `gooseEndpointEnvironment`, `gooseCredentialFailure`, `OPENAI_BASE_URL`,
+  `MOONSHOT_BASE_URL`
+- absent from dex: `GOOSE_PROVIDER__API_KEY`, `GOOSE_PROVIDER__HOST`
+- `resources.arsc`: `rt_goose_api_key_missing` ("Goose did not receive an API key
+  for this provider…")
+- 7 native libraries under `lib/arm64-v8a`
 
 ## Reproducing this artifact
 
 ```
 MH_UPLOAD_STORE_FILE=... MH_UPLOAD_STORE_PASSWORD=... \
 MH_UPLOAD_KEY_ALIAS=... MH_UPLOAD_KEY_PASSWORD=... \
-gradle --no-daemon --max-workers=2 \
-  -PmhPrebuiltJni=true \
-  assembleOnlineRelease testOnlineReleaseUnitTest lintOnlineRelease
+gradle --no-daemon --max-workers=2 -PmhPrebuiltJni=true \
+  testOnlineReleaseUnitTest lintOnlineRelease assembleOnlineRelease
 ```
 
 Without `MH_UPLOAD_*` the same command produces an unsigned APK
-(`app-online-release-unsigned.apk`), which is what CI runs before its own
+(`app-online-release-unsigned.apk`), which is what CI builds before its own
 unsigned artifact is replaced by this signed build.
 
 ## Publication
 
-Released as `mobile-harness-online.apk` on GitHub Release v1.26.9.
+Released as `mobile-harness-online.apk` on GitHub Release v1.26.10.
 The asset published in the release is byte-for-byte the local signed build and
 both SHA-256 values are
-`77a374cfe7861a1a8cba708b9dd49830297588b1e389a6ff8c5b3586e618a890`.
+`70b648ffef514f8eecb0095c600a7b7f4ce103e53f6a08daf95a0935498071c5`
+(the file was downloaded back from the release and compared with `cmp`).
 The published `mobile-harness-update.json` is byte-identical to the tracked
-manifest in this repository (1698 bytes, sha256
-`f90678482aac6a1ea496d3681016aab5eb2c4c5ab1cc92c217a3f6bed46665e5`).
+manifest in this repository (1838 bytes, sha256
+`f2f1e6efbe8630422df7ac1996645a58b70630abac0ce1b1628123f3a693c5cb`).

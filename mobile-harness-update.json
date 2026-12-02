@@ -1,12 +1,12 @@
 {
-  "versionCode": 72,
-  "versionName": "1.26.9",
-  "notes": "OpenCode Zen is selectable again. A single filter in the provider list had been hiding it from every picker, inherited from the fork baseline, even though its endpoint, model list, DeepSeek Harness route and saved API key were all still wired -- so anyone who had already configured Zen could no longer reach it. The filter is gone and Zen is offered wherever it can actually work: DeepSeek Harness and Claude Code. Goose and Antigravity still do not offer it, because Goose has no channel for a custom Responses base URL or custom headers and Antigravity signs in with a Google account, so listing it there would only produce a provider that always fails. Zen and OpenCode Go remain two entirely separate providers: different subscription, endpoint (opencode.ai/zen/v1 vs the Go Anthropic endpoint), model ids (deepseek-v4-flash, gpt-oss-120b, qwen3-coder vs deepseek-v4.1-flash) and key slots, so neither can absorb the other and a previously saved Zen selection and model come back untouched, with its key. Claude Code reaches Zen through the same local format gateway it uses for any Responses provider. Deployment: nothing to do -- a saved Zen profile reappears on its own. DeepSeek, Claude, Antigravity, Goose, OpenRouter, MCP, SSH, GROM, signing and the security model are unchanged. This APK is SIGNED (V1+V2+V3); install mobile-harness-online.apk.",
+  "versionCode": 73,
+  "versionName": "1.26.10",
+  "notes": "Goose now works with every provider it offers. The bridge was handing Goose the API key as GOOSE_PROVIDER__API_KEY and the endpoint as GOOSE_PROVIDER__HOST, but Goose has no such variables: it reads the exact environment variable named by the provider's own key (ANTHROPIC_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY, DEEPSEEK_API_KEY, MOONSHOT_API_KEY, NVIDIA_API_KEY). So no key ever reached Goose, and every model failed the same way. Two further defects: DeepSeek is registered in Goose as custom_deepseek, not deepseek, so the provider was never found; and a custom endpoint was ignored, leaving requests pointed at api.openai.com. All of it is corrected -- provider name, credential variable and endpoint variable -- and Kimi is moved from Goose's China Mainland default to the international endpoint (MOONSHOT_BASE_URL=https://api.moonshot.ai/v1). OpenRouter's host is passed without the app's /api suffix because Goose appends api/v1/chat/completions itself. A missing key is no longer reported as a rejected key: \"Required API key ... is not set\" now says the key did not reach Goose, in all seven languages. Keys stay in the same encrypted vault and are only forwarded to the process; nothing is re-saved, migrated or deleted, and your saved provider selection, model and key are used as they are. Claude Code, Antigravity, OpenCode Zen and Go, DeepSeek, MCP, SSH, GROM, signing and the security model are unchanged. This APK is SIGNED (V1+V2+V3); install mobile-harness-online.apk.",
   "artifacts": {
     "online": {
-      "url": "https://github.com/Konprostart/mobile-harness-code/releases/download/v1.26.9/mobile-harness-online.apk",
-      "sha256": "77a374cfe7861a1a8cba708b9dd49830297588b1e389a6ff8c5b3586e618a890",
-      "sizeBytes": 111947205
+      "url": "https://github.com/Konprostart/mobile-harness-code/releases/download/v1.26.10/mobile-harness-online.apk",
+      "sha256": "70b648ffef514f8eecb0095c600a7b7f4ce103e53f6a08daf95a0935498071c5",
+      "sizeBytes": 111952552
     }
   }
 }
