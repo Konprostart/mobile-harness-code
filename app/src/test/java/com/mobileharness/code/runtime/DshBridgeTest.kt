@@ -470,17 +470,22 @@ class AgentProviderPresetTest {
         assertTrue(ProviderKind.DEEPSEEK in DEEPSEEK_HARNESS_PROVIDERS)
         assertTrue(ProviderKind.NVIDIA_NIM in DEEPSEEK_HARNESS_PROVIDERS)
         assertTrue(ProviderKind.FREE_LLM_API in DEEPSEEK_HARNESS_PROVIDERS)
-        // OpenCode Go joined the list with its own dsh route; the count guards against accidental
-        // additions, so it moves exactly once per intentional provider.
+        // OpenCode Zen and OpenCode Go each joined the list with their own dsh route; the count
+        // guards against accidental additions, so it moves exactly once per intentional provider.
+        assertTrue(ProviderKind.OPENCODE_ZEN in DEEPSEEK_HARNESS_PROVIDERS)
         assertTrue(ProviderKind.OPENCODE_GO in DEEPSEEK_HARNESS_PROVIDERS)
-        assertEquals(8, DEEPSEEK_HARNESS_PROVIDERS.size)
+        assertEquals(9, DEEPSEEK_HARNESS_PROVIDERS.size)
     }
 
     @Test
-    fun openCodeZenIsNotOfferedForAnyAgent() {
-        AgentKind.entries.forEach { agent ->
-            assertFalse(ProviderKind.OPENCODE_ZEN in providersForAgent(agent))
-        }
+    fun openCodeZenIsOfferedWhereverItCanWork() {
+        // Zen's endpoint, models and keys stayed wired while it was hidden from the picker; it must
+        // remain selectable for the two agents that can actually reach its gateway.
+        assertTrue(ProviderKind.OPENCODE_ZEN in providersForAgent(AgentKind.DEEPSEEK_HARNESS))
+        assertTrue(ProviderKind.OPENCODE_ZEN in providersForAgent(AgentKind.CLAUDE_CODE))
+        assertFalse(ProviderKind.OPENCODE_ZEN in providersForAgent(AgentKind.ANTIGRAVITY))
+        // Goose has no channel for a custom Responses base URL, so both OpenCode kinds stay out.
+        assertFalse(ProviderKind.OPENCODE_ZEN in providersForAgent(AgentKind.GOOSE))
     }
 
     @Test

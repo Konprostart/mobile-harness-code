@@ -107,13 +107,19 @@ enum class AgentKind(
     }
 }
 
-/** Provider kinds usable with [AgentKind.DEEPSEEK_HARNESS]. Claude OAuth login has no dsh equivalent. */
+/**
+ * Provider kinds usable with [AgentKind.DEEPSEEK_HARNESS]. Claude OAuth login has no dsh equivalent.
+ *
+ * OpenCode Zen and OpenCode Go are listed separately: they are different products with independent
+ * subscriptions, endpoints, keys and models, and each gets its own dsh route.
+ */
 val DEEPSEEK_HARNESS_PROVIDERS: Set<ProviderKind> = setOf(
     ProviderKind.DEEPSEEK,
     ProviderKind.ANTHROPIC,
     ProviderKind.LLM_ROUTER,
     ProviderKind.KIMI,
     ProviderKind.NVIDIA_NIM,
+    ProviderKind.OPENCODE_ZEN,
     ProviderKind.OPENCODE_GO,
     ProviderKind.FREE_LLM_API,
     ProviderKind.CUSTOM,
@@ -197,13 +203,17 @@ fun protocolFromDshApi(dshApi: String, claudeCode: Boolean): ProviderProtocol = 
 }
 
 /**
- * Provider choices shown for the selected coding agent. OpenCode Zen is no longer offered: its
- * gateway does not permit use from third-party clients. The enum entry stays so saved profiles
- * still load; [AppPreferences.loadProvider] moves them to the agent's default provider.
+ * Provider choices shown for the selected coding agent.
+ *
+ * OpenCode Zen and OpenCode Go are both offered. They are distinct products — separate
+ * subscriptions, endpoints, model ids and API keys — so neither is a substitute for the other and
+ * both stay selectable wherever the agent can reach them. Goose is the exception: its provider
+ * registry has no channel for a custom OpenAI-Responses base URL, so both OpenCode kinds are
+ * excluded there rather than offered as providers that would always fail.
  */
 fun providersForAgent(agent: AgentKind): List<ProviderKind> = when (agent) {
     AgentKind.DEEPSEEK_HARNESS -> ProviderKind.entries.filter { it in DEEPSEEK_HARNESS_PROVIDERS }
-    AgentKind.CLAUDE_CODE -> ProviderKind.entries.filterNot { it == ProviderKind.OPENCODE_ZEN }
+    AgentKind.CLAUDE_CODE -> ProviderKind.entries
     AgentKind.GOOSE -> ProviderKind.entries.filter { it in GOOSE_PROVIDERS }
     AgentKind.ANTIGRAVITY -> emptyList()
 }
