@@ -18,6 +18,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.zip.ZipInputStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -199,10 +200,23 @@ class RuntimeInstaller(private val context: Context) {
             validate = ::isValidCoreRootfs,
         )
         val layoutBroken = rootfs.isDirectory && !ensureRootfsCompatibilityLinks()
-        if (layoutBroken ||
-            !File(rootfs, "usr/bin/bash").exists() ||
-            rootfsMarker.readTextOrNull() != ROOTFS_VERSION
-        ) {
+        val bashPresent = File(rootfs, "usr/bin/bash").isFile
+        val markerMatches = rootfsMarker.readTextOrNull() == ROOTFS_VERSION
+        // A missing or stale version marker alone is not proof that the Linux
+        // environment is broken. Never throw away a working rootfs (and the
+        // tools installed inside it) just to rewrite the marker: repair it in
+        // place, but only after the existing shell has really been executed.
+        val markerCanBeRepaired = !layoutBroken &&
+            bashPresent &&
+            !markerMatches &&
+            canRunExistingShell(proot)
+        val rebuildRequired = rootfsRebuildRequired(
+            layoutBroken = layoutBroken,
+            bashExists = bashPresent,
+            markerMatches = markerMatches,
+            existingShellRuns = markerCanBeRepaired,
+        )
+        if (rebuildRequired) {
             onProgress(RuntimeInstallProgress(str(R.string.rt_install_preparing_runtime), 0.03f))
             val archive = obtainRuntimeBundle(
                 CORE_BUNDLE,
@@ -266,6 +280,19 @@ class RuntimeInstaller(private val context: Context) {
             com.mobileharness.code.model.AgentKind.DEEPSEEK_HARNESS -> ensureDshInstalled(proot, 0.985f, onProgress)
             com.mobileharness.code.model.AgentKind.ANTIGRAVITY -> ensureAgyInstalled(proot, 0.985f, onProgress)
             com.mobileharness.code.model.AgentKind.GOOSE -> ensureGooseInstalled(proot, 0.985f, onProgress)
+        }
+        // The version marker is written only after the whole setup succeeded, so
+        // a half-finished environment is never recorded as a valid runtime.
+        if (!markerMatches) {
+            rootfsMarker.writeText(ROOTFS_VERSION)
+            DebugLog.i(
+                "RuntimeInstaller",
+                if (rebuildRequired) {
+                    "Recorded the Linux runtime version after a successful rebuild"
+                } else {
+                    "Repaired the Linux runtime version marker without rebuilding the environment"
+                },
+            )
         }
         onProgress(RuntimeInstallProgress(str(R.string.rt_install_setup_complete), 1f))
         return InstalledRuntime(proot, rootfs)
@@ -1588,6 +1615,11 @@ class RuntimeInstaller(private val context: Context) {
         to: Float,
         onProgress: suspend (RuntimeInstallProgress) -> Unit,
     ) {
+        val nodeHome = File(rootfs, "usr/local/lib/nodejs")
+        // An interrupted replacement can leave the preserved npm tools next to a
+        // working Node.js installation. Recover them before the early return,
+        // otherwise the tools stay invisible in `nodejs.previous` forever.
+        NpmToolPreservation.recover(nodeHome)
         if (File(rootfs, "usr/local/bin/node").exists()) return
         val nodeDownloadLabel = str(R.string.rt_install_downloading_node, NODE_VERSION)
         onProgress(RuntimeInstallProgress(nodeDownloadLabel, from))
@@ -1613,14 +1645,12 @@ class RuntimeInstaller(private val context: Context) {
             )
         }
         onProgress(RuntimeInstallProgress(str(R.string.rt_install_node), to))
-        val nodeStaging = File(runtimeDir, "node.installing")
-        nodeStaging.deleteRecursively()
-        nodeStaging.mkdirs()
-        extractNodeArchive(nodeArchive, nodeStaging)
-        val nodeHome = File(rootfs, "usr/local/lib/nodejs")
-        nodeHome.deleteRecursively()
         nodeHome.parentFile?.mkdirs()
-        check(nodeStaging.renameTo(nodeHome)) { "Could not activate Node.js" }
+        // The npm global prefix lives inside the Node.js directory, so the old
+        // installation is preserved and merged instead of being deleted.
+        NpmToolPreservation.replace(nodeHome) { staging ->
+            extractNodeArchive(nodeArchive, staging)
+        }
         val localBin = File(rootfs, "usr/local/bin").apply { mkdirs() }
         listOf("node", "npm", "npx", "corepack").forEach { command ->
             val link = File(localBin, command)
@@ -1826,6 +1856,38 @@ class RuntimeInstaller(private val context: Context) {
             .trim()
         check(exit == 0) { actionableProcessError(output, failureMessage) }
         return output
+    }
+
+    /**
+     * Proves that an existing rootfs can really execute commands, so a stale
+     * version marker is never repaired on top of a broken environment. Missing
+     * system binaries, a broken dynamic loader or a dead PRoot all make this
+     * probe fail, and the caller then falls back to a full rebuild.
+     */
+    private suspend fun canRunExistingShell(proot: File): Boolean {
+        val probe = try {
+            process(
+                proot = proot,
+                rootfs = rootfs,
+                workspace = File(rootfs, "root"),
+                environment = emptyMap(),
+                guestCommand = listOf("/usr/bin/env", "bash", "-c", "exit 0"),
+            )
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Throwable) {
+            DebugLog.w("RuntimeInstaller", "Existing Linux shell probe failed: ${error.message}")
+            return false
+        }
+        return try {
+            awaitProbeResult(
+                timeoutMs = SHELL_PROBE_TIMEOUT_MS,
+                isAlive = { probe.isAlive },
+                onTimeout = { if (probe.isAlive) probe.destroy() },
+            ) && probe.waitFor() == 0
+        } finally {
+            if (probe.isAlive) probe.destroy()
+        }
     }
 
     /**
@@ -2467,6 +2529,7 @@ fi
         private const val MAX_TERMINAL_LINE = 500
         private const val MAX_COLLECTED_OUTPUT = 24_000
         private const val MAX_PROCESS_OUTPUT_BYTES = 256 * 1024
+        private const val SHELL_PROBE_TIMEOUT_MS = 60_000L
         private val ANSI_ESCAPE = Regex("\\u001B(?:\\[[0-?]*[ -/]*[@-~]|\\][^\\u0007]*(?:\\u0007|\\u001B\\\\))")
     }
 }
